@@ -584,7 +584,7 @@ class VasculumApp(QMainWindow):
             QMessageBox.warning(
                 self,
                 "Ruta de CrayonShell",
-                f"La carpeta seleccionada no existe:\\n{path}",
+                f"La carpeta seleccionada no existe:\n{path}",
             )
             return
 
@@ -593,7 +593,7 @@ class VasculumApp(QMainWindow):
         QMessageBox.information(
             self,
             "Ruta de CrayonShell guardada",
-            "La infraestructura se copiará en:\\n"
+            "La infraestructura se copiará en:\n"
             f"{path / 'data' / 'infrastructure.json'}",
         )
 
@@ -615,14 +615,14 @@ class VasculumApp(QMainWindow):
             QMessageBox.critical(
                 self,
                 "Actualizar infraestructura para CrayonShell",
-                f"No se pudo actualizar infrastructure.json:\\n{error}",
+                f"No se pudo actualizar infrastructure.json:\n{error}",
             )
             return
 
         QMessageBox.information(
             self,
             "Infraestructura de CrayonShell actualizada",
-            f"Se copió la infraestructura actual a:\\n{destination}",
+            f"Se copió la infraestructura actual a:\n{destination}",
         )
 
     def configure_dependent_path(self):
