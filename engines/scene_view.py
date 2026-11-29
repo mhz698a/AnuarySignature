@@ -18,6 +18,10 @@ from domain_visor.theme import Theme
 from domain_visor.dependent_path_dialog import DependentPathDialog
 from engines.runtime_config import DEFAULT_DEPENDENT_PATH, get_dependent_path
 from engines.structure_paths import get_structure_dir
+from engines.crayonshell_integration import (
+    CRAYONSHELL_ROOT_PATH_KEY,
+    publish_infrastructure_to_crayonshell,
+)
 from engines.render_engine import RenderEngine
 from character_visor.json_editor import JSONEditorPanel
 from character_visor.character_manager import CharacterManager
@@ -402,6 +406,21 @@ class VasculumApp(QMainWindow):
         self.year_structure_editor_action.triggered.connect(
             lambda *_: self.open_year_structure_editor()
         )
+        self.update_crayonshell_infrastructure_action = settings_menu.addAction(
+            "Actualizar infraestructura para CrayonShell"
+        )
+        self.update_crayonshell_infrastructure_action.triggered.connect(
+            lambda *_: self.update_crayonshell_infrastructure()
+        )
+        self.assign_crayonshell_path_action = settings_menu.addAction(
+            "Asignar ruta de CrayonShell"
+        )
+        self.assign_crayonshell_path_action.triggered.connect(
+            lambda *_: self.assign_crayonshell_path()
+        )
+        self.update_crayonshell_infrastructure_action.setEnabled(
+            bool(self._get_crayonshell_root_path())
+        )
         settings_menu.addSeparator()
 
         self.dependent_path_action = settings_menu.addAction(
@@ -539,6 +558,72 @@ class VasculumApp(QMainWindow):
             )
         finally:
             self.structure_status_monitor.resume(refresh_immediately=True)
+
+    def _get_crayonshell_root_path(self):
+        """Return the configured CrayonShell folder in the foobar2000 profile."""
+        configured = str(
+            self.settings.value(CRAYONSHELL_ROOT_PATH_KEY, "") or ""
+        ).strip()
+        return Path(configured).expanduser() if configured else None
+
+    def assign_crayonshell_path(self):
+        """Select and persist CrayonShell's profile folder."""
+        configured = self._get_crayonshell_root_path()
+        start_directory = str(configured) if configured and configured.is_dir() else str(Path.home())
+        selected_path = QFileDialog.getExistingDirectory(
+            self,
+            "Asignar ruta de CrayonShell",
+            start_directory,
+            QFileDialog.Option.ShowDirsOnly,
+        )
+        if not selected_path:
+            return
+
+        path = Path(selected_path).expanduser().resolve()
+        if not path.is_dir():
+            QMessageBox.warning(
+                self,
+                "Ruta de CrayonShell",
+                f"La carpeta seleccionada no existe:\n{path}",
+            )
+            return
+
+        self.settings.setValue(CRAYONSHELL_ROOT_PATH_KEY, str(path))
+        self.update_crayonshell_infrastructure_action.setEnabled(True)
+        QMessageBox.information(
+            self,
+            "Ruta de CrayonShell guardada",
+            "La infraestructura se copiará en:\n"
+            f"{path / 'data' / 'infrastructure.json'}",
+        )
+
+    def update_crayonshell_infrastructure(self):
+        """Publish the current Structure infrastructure JSON to CrayonShell's data folder."""
+        root = self._get_crayonshell_root_path()
+        if root is None or not root.is_dir():
+            self.update_crayonshell_infrastructure_action.setEnabled(False)
+            QMessageBox.warning(
+                self,
+                "Actualizar infraestructura para CrayonShell",
+                "Primero asigna la carpeta CrayonShell desde Ajustes > Asignar ruta de CrayonShell.",
+            )
+            return
+
+        try:
+            destination = publish_infrastructure_to_crayonshell(self.json_path, root)
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Actualizar infraestructura para CrayonShell",
+                f"No se pudo actualizar infrastructure.json:\n{error}",
+            )
+            return
+
+        QMessageBox.information(
+            self,
+            "Infraestructura de CrayonShell actualizada",
+            f"Se copió la infraestructura actual a:\n{destination}",
+        )
 
     def configure_dependent_path(self):
         """Permite seleccionar y guardar la carpeta raíz de los datos dependientes."""
