@@ -62,6 +62,11 @@ Git operations run without opening visible Windows console windows. The
 **Subir cambios** action commits local Structure edits and pushes them to
 `main` only when the remote branch has no commits waiting to be downloaded.
 
+
+## CrayonShell infrastructure export
+
+Use **Ajustes → Asignar ruta de CrayonShell** to select the CrayonShell folder inside the foobar2000 profile. AnuarySignature stores that folder locally and creates its `data` subfolder when needed. Then use **Ajustes → Actualizar infraestructura para CrayonShell** to atomically publish the current `__structure__/infrastructure.json` as `data/infrastructure.json`. CrayonShell reads that file from `%profile%\\CrayonShell\\data\\infrastructure.json`; this copy is local to the current computer and is not committed or pushed to the private Structure repository.
+
 ## Dependent-drive directory report
 
 AnuarySignature can generate an inventory of the configured dependent drive,
