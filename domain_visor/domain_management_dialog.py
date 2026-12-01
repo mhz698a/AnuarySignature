@@ -233,7 +233,7 @@ class DomainManagementDialog(QDialog):
         row.addWidget(line_edit, 1)
 
         save_button = QPushButton("Guardar")
-        save_button.setFixedWidth(72)
+        save_button.setFixedWidth(82)
         save_button.clicked.connect(
             lambda checked=False, key=property_name:
                 self.save_domain_property(key)
