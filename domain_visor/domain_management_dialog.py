@@ -61,6 +61,9 @@ class DomainManagementDialog(QDialog):
         self.domain_properties = {}
         self.property_inputs = {}
         self.property_save_buttons = {}
+        self._property_save_pulse_timers = {}
+        self._property_save_end_timers = {}
+        self._property_save_feedback_active = {}
 
         for property_name in self.DOMAIN_PROPERTIES:
             try:
@@ -240,6 +243,21 @@ class DomainManagementDialog(QDialog):
         self.property_save_buttons[property_name] = save_button
         row.addWidget(save_button)
 
+        pulse_timer = QTimer(self)
+        pulse_timer.setInterval(350)
+        pulse_timer.timeout.connect(
+            lambda key=property_name: self._toggle_property_save_feedback(key)
+        )
+        self._property_save_pulse_timers[property_name] = pulse_timer
+
+        end_timer = QTimer(self)
+        end_timer.setSingleShot(True)
+        end_timer.timeout.connect(
+            lambda key=property_name: self._stop_property_save_feedback(key)
+        )
+        self._property_save_end_timers[property_name] = end_timer
+        self._property_save_feedback_active[property_name] = False
+
         return row
 
     @staticmethod
@@ -307,7 +325,9 @@ class DomainManagementDialog(QDialog):
             )
             self.domain_properties[property_name] = value
             self.saved = True
+            self._start_property_save_feedback(property_name)
         except Exception as error:
+            self._stop_property_save_feedback(property_name)
             QMessageBox.critical(
                 self,
                 f"Error al guardar {property_name}",
@@ -316,6 +336,45 @@ class DomainManagementDialog(QDialog):
                     f"{property_name}.\n\nDetalle: {error}"
                 ),
             )
+
+    def _apply_property_save_feedback_style(
+        self,
+        property_name: str,
+        active: bool,
+    ):
+        button = self.property_save_buttons[property_name]
+        if active:
+            button.setStyleSheet(
+                "QPushButton {"
+                "background-color: #218c3a;"
+                "border: 1px solid #70e08a;"
+                "color: #ffffff;"
+                "}"
+            )
+        else:
+            button.setStyleSheet("")
+
+    def _toggle_property_save_feedback(self, property_name: str):
+        active = not self._property_save_feedback_active[property_name]
+        self._property_save_feedback_active[property_name] = active
+        self._apply_property_save_feedback_style(property_name, active)
+
+    def _start_property_save_feedback(self, property_name: str):
+        pulse_timer = self._property_save_pulse_timers[property_name]
+        end_timer = self._property_save_end_timers[property_name]
+
+        pulse_timer.stop()
+        end_timer.stop()
+        self._property_save_feedback_active[property_name] = True
+        self._apply_property_save_feedback_style(property_name, True)
+        pulse_timer.start()
+        end_timer.start(3000)
+
+    def _stop_property_save_feedback(self, property_name: str):
+        self._property_save_pulse_timers[property_name].stop()
+        self._property_save_end_timers[property_name].stop()
+        self._property_save_feedback_active[property_name] = False
+        self._apply_property_save_feedback_style(property_name, False)
 
     def _apply_rename_feedback_style(self, active: bool):
         if active:
