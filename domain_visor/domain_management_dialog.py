@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (
     QDialog,
     QGroupBox,
@@ -15,7 +15,6 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QTabWidget,
     QVBoxLayout,
-    QWidget,
 )
 
 from character_visor.knowledge_wardrobe import (
@@ -30,7 +29,17 @@ from engines.domain_infrastructure import (
 
 
 class DomainManagementDialog(QDialog):
-    """Manage a domain name and its _ndomain Knowledge references."""
+    """Manage a domain's metadata and its _ndomain Knowledge references."""
+
+    DOMAIN_PROPERTIES = ("g-OS", "g-COM", "g-CTY", "g-MOD", "g-S")
+
+    PROPERTY_PLACEHOLDERS = {
+        "g-OS": "Norma BaaS del dominio",
+        "g-COM": "Propiedad g-COM",
+        "g-CTY": "Propiedad g-CTY",
+        "g-MOD": "Propiedad g-MOD",
+        "g-S": "Propiedad g-S",
+    }
 
     def __init__(
         self,
@@ -50,20 +59,36 @@ class DomainManagementDialog(QDialog):
         self.base_path = Path(base_path).expanduser()
         self.years = sorted({int(year) for year in years})
         self.saved = False
-        try:
-            self.current_g_OS = read_domain_property(
-                self.infrastructure_path,
-                self.domain_id,
-                self.current_name,
-                "g-OS",
-            )
-        except (OSError, TypeError, ValueError):
-            self.current_g_OS = ""
+        self.domain_properties = {}
+        self.property_inputs = {}
+        self.property_save_buttons = {}
+
+        for property_name in self.DOMAIN_PROPERTIES:
+            try:
+                value = read_domain_property(
+                    self.infrastructure_path,
+                    self.domain_id,
+                    self.current_name,
+                    property_name,
+                )
+            except (OSError, TypeError, ValueError):
+                value = ""
+            self.domain_properties[property_name] = value
+
+        self._rename_feedback_active = False
+        self._rename_pulse_timer = QTimer(self)
+        self._rename_pulse_timer.setInterval(350)
+        self._rename_pulse_timer.timeout.connect(self._toggle_rename_feedback)
+        self._rename_feedback_end_timer = QTimer(self)
+        self._rename_feedback_end_timer.setSingleShot(True)
+        self._rename_feedback_end_timer.timeout.connect(
+            self._stop_rename_feedback
+        )
 
         self.setWindowTitle("Gestionar Dominio")
         self.setWindowModality(Qt.WindowModality.WindowModal)
-        self.setMinimumSize(900, 600)
-        self.resize(900, 600)
+        self.setMinimumSize(1000, 620)
+        self.resize(1120, 680)
         self.setWindowFlags(
             self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint
         )
@@ -150,31 +175,36 @@ class DomainManagementDialog(QDialog):
         rename_row.addWidget(self.btn_revert)
         layout.addLayout(rename_row)
 
-        g_OS_row = QHBoxLayout()
-        g_OS_row.setSpacing(8)
-        g_OS_row.addWidget(QLabel("g-OS:"))
+        content_row = QHBoxLayout()
+        content_row.setSpacing(12)
 
-        self.txt_g_OS = QLineEdit(self.current_g_OS)
-        self.txt_g_OS.setPlaceholderText("Norma BaaS del dominio")
-        self.txt_g_OS.returnPressed.connect(self.save_g_OS)
-        g_OS_row.addWidget(self.txt_g_OS, 1)
+        self.metadata_group = QGroupBox("Propiedades del dominio", self)
+        self.metadata_group.setMinimumWidth(345)
+        self.metadata_group.setMaximumWidth(390)
+        metadata_layout = QVBoxLayout(self.metadata_group)
+        metadata_layout.setContentsMargins(8, 12, 8, 8)
+        metadata_layout.setSpacing(9)
 
-        self.btn_save_g_OS = QPushButton("Guardar")
-        self.btn_save_g_OS.clicked.connect(self.save_g_OS)
-        g_OS_row.addWidget(self.btn_save_g_OS)
-        layout.addLayout(g_OS_row)
+        for property_name in self.DOMAIN_PROPERTIES:
+            metadata_layout.addLayout(
+                self._create_property_row(property_name)
+            )
+        metadata_layout.addStretch(1)
+        content_row.addWidget(self.metadata_group, 0)
 
         self.knowledge_group = QGroupBox(
             "Armario y Referencias (Knowledge)",
             self,
         )
-        group_layout = QVBoxLayout(self.knowledge_group)
-        group_layout.setContentsMargins(8, 12, 8, 8)
+        knowledge_layout = QVBoxLayout(self.knowledge_group)
+        knowledge_layout.setContentsMargins(8, 12, 8, 8)
 
         self.year_tabs = QTabWidget(self.knowledge_group)
-        group_layout.addWidget(self.year_tabs, 1)
+        knowledge_layout.addWidget(self.year_tabs, 1)
         self._populate_year_tabs()
-        layout.addWidget(self.knowledge_group, 1)
+        content_row.addWidget(self.knowledge_group, 1)
+
+        layout.addLayout(content_row, 1)
 
         close_row = QHBoxLayout()
         close_row.addStretch()
@@ -182,6 +212,36 @@ class DomainManagementDialog(QDialog):
         self.btn_close.clicked.connect(self.accept)
         close_row.addWidget(self.btn_close)
         layout.addLayout(close_row)
+
+    def _create_property_row(self, property_name: str):
+        row = QHBoxLayout()
+        row.setSpacing(6)
+
+        label = QLabel(f"{property_name}:")
+        label.setFixedWidth(48)
+        row.addWidget(label)
+
+        line_edit = QLineEdit(self.domain_properties[property_name])
+        line_edit.setPlaceholderText(
+            self.PROPERTY_PLACEHOLDERS[property_name]
+        )
+        line_edit.setMinimumWidth(100)
+        line_edit.returnPressed.connect(
+            lambda key=property_name: self.save_domain_property(key)
+        )
+        self.property_inputs[property_name] = line_edit
+        row.addWidget(line_edit, 1)
+
+        save_button = QPushButton("Guardar")
+        save_button.setFixedWidth(72)
+        save_button.clicked.connect(
+            lambda checked=False, key=property_name:
+                self.save_domain_property(key)
+        )
+        self.property_save_buttons[property_name] = save_button
+        row.addWidget(save_button)
+
+        return row
 
     @staticmethod
     def _normalize_name(value: str) -> str:
@@ -236,24 +296,57 @@ class DomainManagementDialog(QDialog):
             )
             self.year_tabs.addTab(widget, str(year))
 
-    def save_g_OS(self):
-        value = self.txt_g_OS.text()
+    def save_domain_property(self, property_name: str):
+        value = self.property_inputs[property_name].text()
         try:
             update_domain_property(
                 self.infrastructure_path,
                 self.domain_id,
                 self.current_name,
-                "g-OS",
+                property_name,
                 value,
             )
-            self.current_g_OS = value
+            self.domain_properties[property_name] = value
             self.saved = True
-        except (OSError, TypeError, ValueError) as error:
+        except Exception as error:
             QMessageBox.critical(
                 self,
-                "Error al guardar g-OS",
-                f"No se pudo actualizar infrastructure.json: {error}",
+                f"Error al guardar {property_name}",
+                (
+                    f"No se pudo actualizar infrastructure.json para "
+                    f"{property_name}.\n\nDetalle: {error}"
+                ),
             )
+
+    def _apply_rename_feedback_style(self, active: bool):
+        if active:
+            self.btn_rename.setStyleSheet(
+                "QPushButton {"
+                "background-color: #218c3a;"
+                "border: 1px solid #70e08a;"
+                "color: #ffffff;"
+                "}"
+            )
+        else:
+            self.btn_rename.setStyleSheet("")
+
+    def _toggle_rename_feedback(self):
+        self._rename_feedback_active = not self._rename_feedback_active
+        self._apply_rename_feedback_style(self._rename_feedback_active)
+
+    def _start_rename_feedback(self):
+        self._rename_pulse_timer.stop()
+        self._rename_feedback_end_timer.stop()
+        self._rename_feedback_active = True
+        self._apply_rename_feedback_style(True)
+        self._rename_pulse_timer.start()
+        self._rename_feedback_end_timer.start(3000)
+
+    def _stop_rename_feedback(self):
+        self._rename_pulse_timer.stop()
+        self._rename_feedback_end_timer.stop()
+        self._rename_feedback_active = False
+        self._apply_rename_feedback_style(False)
 
     def rename_domain(self):
         new_name = self.txt_name.text().strip()
@@ -261,7 +354,7 @@ class DomainManagementDialog(QDialog):
             QMessageBox.warning(
                 self,
                 "Validación",
-                "El nombre del dominio no puede estar vacío.",
+                "No se pudo renombrar el dominio: el nombre está vacío.",
             )
             return
 
@@ -277,12 +370,18 @@ class DomainManagementDialog(QDialog):
                 "domain",
                 new_name,
             )
-            self.current_name = new_name
-            self.saved = True
-            self.txt_name.setText(new_name)
-        except (OSError, TypeError, ValueError) as error:
+        except Exception as error:
             QMessageBox.critical(
                 self,
                 "Error al renombrar dominio",
-                f"No se pudo actualizar infrastructure.json: {error}",
+                (
+                    "No se pudo renombrar el dominio ni actualizar "
+                    f"infrastructure.json.\n\nDetalle: {error}"
+                ),
             )
+            return
+
+        self.current_name = new_name
+        self.saved = True
+        self.txt_name.setText(new_name)
+        self._start_rename_feedback()
