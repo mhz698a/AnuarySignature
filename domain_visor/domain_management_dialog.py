@@ -31,14 +31,13 @@ from engines.domain_infrastructure import (
 class DomainManagementDialog(QDialog):
     """Manage a domain's metadata and its _ndomain Knowledge references."""
 
-    DOMAIN_PROPERTIES = ("g-OS", "g-COM", "g-CTY", "g-MOD", "g-S")
+    DOMAIN_PROPERTIES = ("g-OS", "g-COM", "g-CTY", "g-MOD")
 
     PROPERTY_PLACEHOLDERS = {
         "g-OS": "Norma BaaS del dominio",
         "g-COM": "Propiedad g-COM",
         "g-CTY": "Propiedad g-CTY",
         "g-MOD": "Propiedad g-MOD",
-        "g-S": "Propiedad g-S",
     }
 
     def __init__(
