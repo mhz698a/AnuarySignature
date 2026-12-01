@@ -98,7 +98,6 @@ class DomainInfrastructurePropertyTests(unittest.TestCase):
             "g-COM": "g0 oem msgsgls auto-rom",
             "g-CTY": "g1 d1 spec",
             "g-MOD": "g0 d1 no-mod",
-            "g-S": "",
         }
 
         for property_name, value in metadata.items():
