@@ -92,6 +92,34 @@ class DomainInfrastructurePropertyTests(unittest.TestCase):
             "BootTEX [1.0 - 1.9]",
         )
 
+    def test_updates_all_domain_metadata_fields(self):
+        metadata = {
+            "g-OS": "g1",
+            "g-COM": "g0 oem msgsgls auto-rom",
+            "g-CTY": "g1 d1 spec",
+            "g-MOD": "g0 d1 no-mod",
+            "g-S": "",
+        }
+
+        for property_name, value in metadata.items():
+            update_domain_property(
+                self.infrastructure_path,
+                0,
+                "first_domain",
+                property_name,
+                value,
+            )
+
+        domain = self._read_data()[0]["domains"][0]
+        self.assertEqual(
+            {key: domain[key] for key in metadata},
+            metadata,
+        )
+        self.assertEqual(
+            self._read_data()[0]["domains"][1]["domain"],
+            "second_domain",
+        )
+
     def test_uses_domain_name_when_id_is_unavailable(self):
         value = read_domain_property(
             self.infrastructure_path,
