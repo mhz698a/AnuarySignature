@@ -445,8 +445,8 @@ class CharacterManager:
         refreshed["position"] = position
         refreshed["birthday"] = birthday
         refreshed["age"] = age
-        refreshed.setdefault("name", folder_name)
-        refreshed.setdefault("alterego", folder_alterego)
+        refreshed["name"] = str(refreshed.get("name") or folder_name)
+        refreshed["alterego"] = str(refreshed.get("alterego") or folder_alterego)
         refreshed["character_json_path"] = str(json_path)
         refreshed.pop("character_path", None)
         refreshed.setdefault("secondary_color", "")
