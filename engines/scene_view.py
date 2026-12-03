@@ -199,6 +199,15 @@ class VasculumApp(QMainWindow):
         )
         self.init_ui()
 
+        from engines.character_refresh_server import CharacterRefreshServer
+
+        self.character_refresh_server = CharacterRefreshServer(self)
+        if not self.character_refresh_server.start():
+            self.show_status_message(
+                "No se pudo iniciar el servicio local de actualización de personajes.",
+                10000,
+            )
+
     def init_ui(self):
         self.character_manager = CharacterManager(base_path=self.dependent_path)
         # Sincronizar el gestor de personajes a nivel de YearItem
@@ -1306,6 +1315,9 @@ class VasculumApp(QMainWindow):
             self._allow_application_exit = True
 
         self._closing_application = True
+        character_server = getattr(self, "character_refresh_server", None)
+        if character_server is not None:
+            character_server.stop()
         self.settings.setValue("splitter_state", self.splitter.saveState())
 
         if hasattr(self, "structure_status_monitor"):
