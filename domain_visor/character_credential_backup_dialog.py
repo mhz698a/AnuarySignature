@@ -58,10 +58,12 @@ class SingleCharacterBackupWorker(QThread):
         dependent_path: str | Path,
         character: dict,
         parent=None,
+        update_dependent_report: bool = False,
     ):
         super().__init__(parent)
         self.dependent_path = Path(dependent_path)
         self.character = dict(character)
+        self.update_dependent_report = bool(update_dependent_report)
 
     def run(self):
         backup_result = None
@@ -73,27 +75,32 @@ class SingleCharacterBackupWorker(QThread):
             backup_error = str(error)
 
         report_error = None
-        try:
-            DependentDirectoryReportService(
-                self.dependent_path,
-                get_structure_file(REPORT_FILENAME),
-            ).generate_or_update()
-        except Exception as error:
-            report_error = str(error)
+        report_updated = None
+        if self.update_dependent_report:
+            try:
+                DependentDirectoryReportService(
+                    self.dependent_path,
+                    get_structure_file(REPORT_FILENAME),
+                ).generate_or_update()
+                report_updated = True
+            except Exception as error:
+                report_error = str(error)
+                report_updated = False
 
         if backup_error is not None:
             message = backup_error
-            if report_error is None:
-                message += "\nEl reporte de la unidad dependiente sí fue actualizado."
-            else:
-                message += (
-                    "\nTampoco se pudo actualizar el reporte de la unidad dependiente: "
-                    + report_error
-                )
+            if self.update_dependent_report:
+                if report_error is None:
+                    message += "\nEl reporte de la unidad dependiente sí fue actualizado."
+                else:
+                    message += (
+                        "\nTampoco se pudo actualizar el reporte de la unidad dependiente: "
+                        + report_error
+                    )
             self.failed.emit(message)
             return
 
-        backup_result["dependent_report_updated"] = report_error is None
+        backup_result["dependent_report_updated"] = report_updated
         backup_result["dependent_report_error"] = report_error
         self.completed.emit(backup_result)
 
@@ -132,12 +139,13 @@ class SingleCharacterBackupUiBridge(QObject):
                 12000,
             )
         else:
-            show_status(
+            message = (
                 "Credencial e imágenes seleccionadas respaldadas en Structure. "
-                "El reporte de la unidad dependiente también fue actualizado. "
-                "Pulsa Subir cambios para publicarlos.",
-                9000,
             )
+            if result.get("dependent_report_updated") is True:
+                message += "El reporte de la unidad dependiente también fue actualizado. "
+            message += "Pulsa Subir cambios para publicarlos."
+            show_status(message, 9000)
 
     @pyqtSlot(str)
     def on_failed(self, message):
