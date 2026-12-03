@@ -5,6 +5,7 @@ from character_visor.image_picker import (
     get_image_picker_start_directory,
     remember_image_picker_directory,
 )
+from character_visor.character_dialog import CharacterEditDialog
 
 
 class FakeSettings:
@@ -89,3 +90,58 @@ def test_selected_external_directory_is_remembered(tmp_path):
 
     assert saved is True
     assert settings.data[IMAGE_PICKER_LAST_DIRECTORY_KEY] == str(external)
+
+
+
+class FakeLineEdit:
+    def __init__(self):
+        self.value = ""
+
+    def setText(self, value):
+        self.value = value
+
+
+def test_character_icon_picker_starts_in_the_character_folder(tmp_path):
+    character_folder = tmp_path / "2025" / "22. album" / "22. Demo"
+    character_folder.mkdir(parents=True)
+    selected_image = character_folder / "portrait.png"
+    selected_image.write_bytes(b"image")
+
+    class FakeDialog:
+        initial_character_path = character_folder
+        current_character_path = character_folder
+        txt_icon_path = FakeLineEdit()
+
+        def _select_image_file(self, title, start_directory=None):
+            self.title = title
+            self.start_directory = start_directory
+            return selected_image
+
+    dialog = FakeDialog()
+    CharacterEditDialog.set_icon_file(dialog)
+
+    assert dialog.start_directory == character_folder
+    assert dialog.txt_icon_path.value == "portrait.png"
+
+
+def test_character_background_picker_starts_in_the_character_folder(tmp_path):
+    character_folder = tmp_path / "2025" / "22. album" / "22. Demo"
+    character_folder.mkdir(parents=True)
+    selected_image = character_folder / "background.png"
+    selected_image.write_bytes(b"image")
+
+    class FakeDialog:
+        initial_character_path = character_folder
+        current_character_path = character_folder
+        txt_bg_path = FakeLineEdit()
+
+        def _select_image_file(self, title, start_directory=None):
+            self.title = title
+            self.start_directory = start_directory
+            return selected_image
+
+    dialog = FakeDialog()
+    CharacterEditDialog.set_bg_file(dialog)
+
+    assert dialog.start_directory == character_folder
+    assert dialog.txt_bg_path.value == "background.png"
