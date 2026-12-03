@@ -109,7 +109,10 @@ def _read_preview(path: Path, limit: int = 512) -> QImage:
 
 
 class ImageThumbnailWorker(QThread):
-    item_found = pyqtSignal(int, str, bool, object)
+    # Item placeholders are emitted in final Explorer order before thumbnails.
+    item_found = pyqtSignal(int, str, bool)
+    thumbnail_found = pyqtSignal(int, str, object)
+    item_removed = pyqtSignal(int, str)
     scan_finished = pyqtSignal(int, int, str)
 
     def __init__(self, directory: Path, generation: int):
@@ -150,26 +153,37 @@ class ImageThumbnailWorker(QThread):
                         (not is_directory, path.name.casefold(), path, is_directory)
                     )
 
-            # Sort before emitting any item so incremental rendering never
-            # changes the final Windows-style order of the grid.
+            # Match Explorer's visual progression: first publish every name
+            # and its stable grid position in final order, then decode image
+            # previews independently. A slow thumbnail can never move later
+            # entries ahead of an earlier name.
             entries.sort(key=cmp_to_key(_compare_picker_entries))
+            image_entries = []
             for _file_sort, _name_sort, path, is_directory in entries:
                 if self._cancel.is_set():
                     return
+                self.item_found.emit(
+                    self.generation, str(path), bool(is_directory)
+                )
                 if is_directory:
-                    self.item_found.emit(
-                        self.generation, str(path), True, QImage()
-                    )
                     count += 1
-                    continue
+                else:
+                    image_entries.append(path)
+
+            # Thumbnail decoding starts only after the ordered placeholders
+            # have all reached the GUI. The GUI updates the existing item.
+            for path in image_entries:
+                if self._cancel.is_set():
+                    return
                 try:
                     image = _read_preview(path)
                 except OSError:
-                    continue
+                    image = QImage()
                 if image.isNull():
+                    self.item_removed.emit(self.generation, str(path))
                     continue
-                self.item_found.emit(
-                    self.generation, str(path), False, image
+                self.thumbnail_found.emit(
+                    self.generation, str(path), image
                 )
                 count += 1
         except OSError as error:
@@ -195,6 +209,7 @@ class CharacterImagePickerDialog(QDialog):
         self._generation = 0
         self._workers: set[ImageThumbnailWorker] = set()
         self._preview_images: dict[str, QImage] = {}
+        self._items_by_path: dict[str, QListWidgetItem] = {}
         self._directory_icons: dict[str, QIcon] = {}
 
         self.setStyleSheet(f"""
@@ -326,6 +341,7 @@ class CharacterImagePickerDialog(QDialog):
         self.path_edit.setText(str(target))
         self.image_list.clear()
         self._preview_images.clear()
+        self._items_by_path.clear()
         self.selected_path = None
         self.preview.clear()
         self.preview.setText("Cargando miniaturas…")
@@ -338,6 +354,8 @@ class CharacterImagePickerDialog(QDialog):
         self._workers.add(worker)
         _ACTIVE_PICKER_WORKERS.add(worker)
         worker.item_found.connect(self._on_item_found)
+        worker.thumbnail_found.connect(self._on_thumbnail_found)
+        worker.item_removed.connect(self._on_item_removed)
         worker.scan_finished.connect(self._on_scan_finished)
         worker.finished.connect(self._worker_finished)
         worker.finished.connect(
@@ -356,7 +374,6 @@ class CharacterImagePickerDialog(QDialog):
         generation: int,
         path_value: str,
         is_directory: bool,
-        image: QImage,
     ) -> None:
         if generation != self._generation:
             return
@@ -369,16 +386,47 @@ class CharacterImagePickerDialog(QDialog):
             item.setIcon(icon)
             item.setToolTip("Abrir carpeta")
         else:
-            preview = QImage(image)
-            self._preview_images[path_value] = preview
-            thumb = preview.scaled(
-                QSize(92, 92),
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            item.setIcon(QIcon(QPixmap.fromImage(thumb)))
+            # A neutral file icon keeps the cell visible while the real
+            # thumbnail is still being decoded in the worker thread.
+            icon = self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon)
+            item.setIcon(icon)
             item.setToolTip(path.name)
+        self._items_by_path[path_value] = item
         self.image_list.addItem(item)
+
+    def _on_thumbnail_found(
+        self,
+        generation: int,
+        path_value: str,
+        image: QImage,
+    ) -> None:
+        if generation != self._generation or image.isNull():
+            return
+        item = self._items_by_path.get(path_value)
+        if item is None:
+            return
+
+        preview = QImage(image)
+        self._preview_images[path_value] = preview
+        thumb = preview.scaled(
+            QSize(92, 92),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        item.setIcon(QIcon(QPixmap.fromImage(thumb)))
+        if self.image_list.currentItem() is item:
+            self._selection_changed(item, None)
+
+    def _on_item_removed(self, generation: int, path_value: str) -> None:
+        if generation != self._generation:
+            return
+        item = self._items_by_path.pop(path_value, None)
+        if item is None:
+            return
+        self._preview_images.pop(path_value, None)
+        row = self.image_list.row(item)
+        if row >= 0:
+            self.image_list.takeItem(row)
 
     def _on_scan_finished(self, generation: int, count: int, error: str) -> None:
         if generation != self._generation:

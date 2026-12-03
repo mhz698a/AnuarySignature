@@ -6,8 +6,12 @@ from character_visor.image_picker import (
     remember_image_picker_directory,
 )
 from character_visor.character_dialog import CharacterEditDialog
-from character_visor.image_picker_dialog import _compare_picker_entries
+from character_visor.image_picker_dialog import (
+    ImageThumbnailWorker,
+    _compare_picker_entries,
+)
 from functools import cmp_to_key
+from PyQt6.QtGui import QImage, QColor
 
 
 class FakeSettings:
@@ -166,3 +170,49 @@ def test_visual_picker_orders_folders_and_files_like_windows_explorer():
         "Imagen 2.png",
         "Imagen 10.png",
     ]
+
+
+
+def test_picker_emits_grid_placeholders_before_progressive_thumbnails(tmp_path):
+    (tmp_path / "Carpeta 10").mkdir()
+    (tmp_path / "Carpeta 2").mkdir()
+
+    for name in ("Imagen 10.png", "Imagen 2.png"):
+        image = QImage(24, 18, QImage.Format.Format_ARGB32)
+        image.fill(QColor("red"))
+        assert image.save(str(tmp_path / name))
+
+    worker = ImageThumbnailWorker(tmp_path, generation=7)
+    events = []
+    worker.item_found.connect(
+        lambda generation, path, is_directory: events.append(
+            ("item", generation, Path(path).name, is_directory)
+        )
+    )
+    worker.thumbnail_found.connect(
+        lambda generation, path, image: events.append(
+            ("thumbnail", generation, Path(path).name, not image.isNull())
+        )
+    )
+    worker.item_removed.connect(
+        lambda generation, path: events.append(
+            ("removed", generation, Path(path).name)
+        )
+    )
+    worker.run()
+
+    item_events = [event for event in events if event[0] == "item"]
+    thumbnail_events = [event for event in events if event[0] == "thumbnail"]
+    assert [event[2] for event in item_events] == [
+        "Carpeta 2",
+        "Carpeta 10",
+        "Imagen 2.png",
+        "Imagen 10.png",
+    ]
+    assert all(event[1] == 7 for event in item_events + thumbnail_events)
+    assert events[:len(item_events)] == item_events
+    assert [event[2] for event in thumbnail_events] == [
+        "Imagen 2.png",
+        "Imagen 10.png",
+    ]
+    assert all(event[3] for event in thumbnail_events)
