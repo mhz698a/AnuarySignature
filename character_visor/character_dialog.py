@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import (
     QComboBox, QPushButton, QMessageBox, QScrollArea, QWidget,
     QListWidget, QListWidgetItem, QTabWidget
 )
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import Qt, pyqtSignal, QStandardPaths
 from domain_visor.theme import Theme
 from engines.runtime_config import application_settings, get_dependent_path
 from character_visor.image_picker import (
@@ -443,6 +443,9 @@ class CharacterEditDialog(QDialog):
         dependent_root = get_dependent_path(settings)
         start_directory = get_image_picker_start_directory(
             settings,
+            pictures_directory=QStandardPaths.writableLocation(
+                QStandardPaths.StandardLocation.PicturesLocation
+            ),
             dependent_root=dependent_root,
         )
 
