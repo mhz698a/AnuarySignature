@@ -31,14 +31,6 @@ IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"})
 _ACTIVE_PICKER_WORKERS: set["ImageThumbnailWorker"] = set()
 
 
-def _is_reparse_point(path: Path) -> bool:
-    try:
-        info = path.lstat()
-    except OSError:
-        return True
-    return bool(getattr(info, "st_file_attributes", 0) & 0x400)
-
-
 def _is_plain_directory(path: Path) -> bool:
     try:
         info = path.lstat()
@@ -49,18 +41,6 @@ def _is_plain_directory(path: Path) -> bool:
     if getattr(info, "st_file_attributes", 0) & 0x400:
         return False
     return stat.S_ISDIR(info.st_mode)
-
-
-def _is_regular_image(path: Path) -> bool:
-    try:
-        return (
-            not path.is_symlink()
-            and not _is_reparse_point(path)
-            and path.is_file()
-            and path.suffix.lower() in IMAGE_EXTENSIONS
-        )
-    except OSError:
-        return False
 
 
 def _read_preview(path: Path, limit: int = 512) -> QImage:
@@ -96,33 +76,48 @@ class ImageThumbnailWorker(QThread):
             # Only inspect the current directory. No recursive traversal.
             if not _is_plain_directory(self.directory):
                 raise NotADirectoryError(str(self.directory))
-            entries = sorted(
-                self.directory.iterdir(),
-                key=lambda item: (not _is_plain_directory(item), item.name.casefold()),
-            )
-            for path in entries:
+            entries = []
+            for path in self.directory.iterdir():
                 if self._cancel.is_set():
                     return
                 try:
-                    if path.is_symlink() or _is_reparse_point(path):
-                        continue
-                    if _is_plain_directory(path):
-                        self.item_found.emit(
-                            self.generation, str(path), True, QImage()
-                        )
-                        count += 1
-                        continue
-                    if not _is_regular_image(path):
-                        continue
-                    image = _read_preview(path)
-                    if image.isNull():
-                        continue
-                    self.item_found.emit(
-                        self.generation, str(path), False, image
-                    )
-                    count += 1
+                    info = path.lstat()
                 except OSError:
                     continue
+                if stat.S_ISLNK(info.st_mode):
+                    continue
+                if getattr(info, "st_file_attributes", 0) & 0x400:
+                    continue
+                is_directory = stat.S_ISDIR(info.st_mode)
+                is_regular_file = stat.S_ISREG(info.st_mode)
+                if is_directory or (
+                    is_regular_file
+                    and path.suffix.lower() in IMAGE_EXTENSIONS
+                ):
+                    entries.append(
+                        (not is_directory, path.name.casefold(), path, is_directory)
+                    )
+
+            entries.sort(key=lambda item: (item[0], item[1]))
+            for _file_sort, _name_sort, path, is_directory in entries:
+                if self._cancel.is_set():
+                    return
+                if is_directory:
+                    self.item_found.emit(
+                        self.generation, str(path), True, QImage()
+                    )
+                    count += 1
+                    continue
+                try:
+                    image = _read_preview(path)
+                except OSError:
+                    continue
+                if image.isNull():
+                    continue
+                self.item_found.emit(
+                    self.generation, str(path), False, image
+                )
+                count += 1
         except OSError as error:
             error_message = str(error)
         if not self._cancel.is_set():
@@ -388,7 +383,7 @@ class CharacterImagePickerDialog(QDialog):
             self._accept_selection()
 
     def _accept_selection(self) -> None:
-        if self.selected_path is None or not self.selected_path.is_file():
+        if self.selected_path is None:
             return
         self.accept()
 
