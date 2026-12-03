@@ -56,7 +56,7 @@ def _natural_name_key(name: str) -> tuple:
     """Portable fallback matching Windows' numeric, case-insensitive order."""
     return tuple(
         (1, int(part)) if part.isdigit() else (0, part.casefold())
-        for part in re.split(r"(\\d+)", name)
+        for part in re.split(r"(\d+)", name)
     )
 
 
