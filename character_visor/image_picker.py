@@ -67,7 +67,7 @@ def remember_image_picker_directory(
 ) -> bool:
     """Remember an external image folder; never persist a dependent-drive folder."""
     selected_path = Path(selected_file).expanduser()
-    directory = selected_path if selected_path.is_dir() else selected_path.parent
+    directory = selected_path.parent
     if _is_within_directory(
         directory, Path(dependent_root) if dependent_root else None
     ):
