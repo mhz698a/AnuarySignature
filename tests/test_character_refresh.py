@@ -174,9 +174,13 @@ def test_refresh_character_from_credential_updates_only_matching_cached_entry(tm
     )
 
     cached = manager._cache[str(year)]
-    assert cached[0]["icon_path"] == "portrait.png"
-    assert cached[0]["character_json_path"] == str(credential.resolve())
-    assert cached[0]["color_group"] == "Retain this metadata"
-    assert cached[1] == untouched
+    cached_by_name = {item["name"]: item for item in cached}
+    assert cached_by_name["Demo"]["icon_path"] == "portrait.png"
+    assert cached_by_name["Demo"]["character_json_path"] == str(credential.resolve())
+    assert cached_by_name["Demo"]["color_group"] == "Retain this metadata"
+    assert cached_by_name["Other"] == untouched
     assert refreshed["position"] == 1
-    assert json.loads(cache_path.read_text(encoding="utf-8"))[str(year)][0]["icon_path"] == "portrait.png"
+
+    persisted = json.loads(cache_path.read_text(encoding="utf-8"))[str(year)]
+    persisted_by_name = {item["name"]: item for item in persisted}
+    assert persisted_by_name["Demo"]["icon_path"] == "portrait.png"
