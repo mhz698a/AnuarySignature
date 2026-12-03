@@ -114,15 +114,27 @@ def test_thumbnail_worker_lists_only_the_current_directory(tmp_path):
 
     worker = ImageThumbnailWorker(tmp_path, generation=3)
     entries = []
-    worker.item_found.connect(lambda *values: entries.append(values))
+    thumbnails = []
+    worker.item_found.connect(
+        lambda generation, path, is_directory: entries.append(
+            (generation, Path(path), is_directory)
+        )
+    )
+    worker.thumbnail_found.connect(
+        lambda generation, path, image: thumbnails.append(
+            (generation, Path(path), image)
+        )
+    )
     worker.run()
 
-    paths = {Path(item[1]).resolve() for item in entries}
+    paths = {item[1].resolve() for item in entries}
     assert image_path.resolve() in paths
     assert nested.resolve() in paths
     assert nested_image.resolve() not in paths
-    thumbnails = [item for item in entries if not item[2]]
-    assert thumbnails and not thumbnails[0][3].isNull()
+    image_entries = [item for item in entries if not item[2]]
+    assert image_entries == [(3, image_path, False)]
+    assert thumbnails and thumbnails[0][1].resolve() == image_path.resolve()
+    assert not thumbnails[0][2].isNull()
 
 
 from character_visor.character_manager import CharacterManager
