@@ -34,32 +34,30 @@ def get_image_picker_start_directory(
     home_directory: str | Path | None = None,
     dependent_root: str | Path | None = None,
 ) -> str:
-    """Prefer a prior safe selection folder, then Pictures, then the user home."""
+    """Choose a safe starting path without performing filesystem enumeration."""
     remembered = str(
         settings.value(IMAGE_PICKER_LAST_DIRECTORY_KEY, "") or ""
     ).strip()
+    system_drive = os.environ.get("SystemDrive", "C:")
     candidates = (
         remembered,
         str(pictures_directory or "").strip(),
         str(home_directory or Path.home()).strip(),
+        str(Path(os.environ.get("TEMP", ""))).strip(),
+        str(Path(system_drive) / os.sep),
     )
 
     for raw_path in candidates:
         if not raw_path:
             continue
         candidate = Path(raw_path).expanduser()
-        try:
-            if not candidate.is_dir():
-                continue
-        except OSError:
-            continue
         if _is_within_directory(
             candidate, Path(dependent_root) if dependent_root else None
         ):
             continue
         return str(candidate)
 
-    return str(Path.home())
+    return str(Path(system_drive) / os.sep)
 
 
 def remember_image_picker_directory(
@@ -70,12 +68,6 @@ def remember_image_picker_directory(
     """Remember an external image folder; never persist a dependent-drive folder."""
     selected_path = Path(selected_file).expanduser()
     directory = selected_path if selected_path.is_dir() else selected_path.parent
-    try:
-        if not directory.is_dir():
-            return False
-    except OSError:
-        return False
-
     if _is_within_directory(
         directory, Path(dependent_root) if dependent_root else None
     ):
