@@ -208,9 +208,13 @@ class CharacterRefreshServer(QObject):
             icon_candidate = Path(raw_icon).expanduser()
             is_relative_icon = not icon_candidate.is_absolute()
             if is_relative_icon:
-                icon_candidate = folder / icon_candidate
+                icon_candidate = Path(
+                    os.path.normpath(str(folder / icon_candidate))
+                )
             if not self._is_plain_file(icon_candidate):
-                raise ValueError("La imagen seleccionada no es un archivo regular.")
+                raise ValueError(
+                    "La ruta del icono no es válida o no corresponde a un archivo regular."
+                )
             icon_path = icon_candidate.resolve(strict=True)
             if (
                 (is_relative_icon and not self._within(icon_path, folder.resolve()))
