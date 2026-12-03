@@ -6,16 +6,17 @@ import traceback
 from pathlib import Path
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QLineEdit,
-    QComboBox, QPushButton, QMessageBox, QFileDialog, QScrollArea, QWidget,
+    QComboBox, QPushButton, QMessageBox, QScrollArea, QWidget,
     QListWidget, QListWidgetItem, QTabWidget
 )
-from PyQt6.QtCore import Qt, pyqtSignal, QStandardPaths
+from PyQt6.QtCore import Qt, pyqtSignal
 from domain_visor.theme import Theme
 from engines.runtime_config import application_settings, get_dependent_path
 from character_visor.image_picker import (
     get_image_picker_start_directory,
     remember_image_picker_directory,
 )
+from character_visor.image_picker_dialog import CharacterImagePickerDialog
 from character_visor.raw_json_editor import RawJSONEditorDialog
 from character_visor.type_underwear_editor import load_global_type_underwear, TypeUnderwearEditorDialog
 from character_visor.knowledge_wardrobe import (
@@ -437,53 +438,29 @@ class CharacterEditDialog(QDialog):
     # Métodos de ayuda para los selectores y apertura de archivos
 
     def _select_image_file(self, title: str) -> Path | None:
-        """Open a lightweight picker without starting inside the dependent drive.
-
-        The native Windows dialog may enumerate thumbnails and shell metadata for
-        every file in a character folder. Reusing a safe last-used image directory
-        prevents a new enumeration of the dependent unit for each character.
-        """
+        """Select an image through a thumbnail gallery without shell enumeration."""
         settings = application_settings()
-        pictures_directory = QStandardPaths.writableLocation(
-            QStandardPaths.StandardLocation.PicturesLocation
-        )
         dependent_root = get_dependent_path(settings)
         start_directory = get_image_picker_start_directory(
             settings,
-            pictures_directory=pictures_directory,
-            home_directory=Path.home(),
             dependent_root=dependent_root,
         )
 
-        dialog = QFileDialog(self, title, start_directory)
-        # Must be selected before configuring the dialog to avoid the Windows
-        # Shell's native thumbnail and metadata enumeration.
-        dialog.setOption(QFileDialog.Option.DontUseNativeDialog, True)
-        dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
-        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptOpen)
-        dialog.setNameFilter(
-            "Imágenes (*.png *.jpg *.jpeg *.webp *.gif *.bmp);;Todos los archivos (*)"
+        dialog = CharacterImagePickerDialog(
+            self,
+            title=title,
+            start_directory=start_directory,
         )
-        dialog.setOption(QFileDialog.Option.ReadOnly, True)
-        dialog.setViewMode(QFileDialog.ViewMode.List)
-
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return None
 
-        selected_files = dialog.selectedFiles()
-        if not selected_files:
+        selected_path = dialog.selected_path
+        if selected_path is None:
             return None
-
-        selected_path = Path(selected_files[0]).expanduser()
         try:
-            if not selected_path.is_file():
-                return None
-            selected_path = selected_path.resolve()
+            selected_path = selected_path.resolve(strict=True)
         except OSError:
             return None
-
-        # Do not remember paths inside the dependent unit. A later character
-        # selection must not reopen and re-enumerate that slow directory tree.
         remember_image_picker_directory(
             settings,
             selected_path,
