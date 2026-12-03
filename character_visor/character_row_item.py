@@ -316,10 +316,17 @@ class CharacterIconItem(QGraphicsItem):
                         workers = set()
                         main_window._character_backup_workers = workers
 
+                    new_character_json_path = str(
+                        new_data.get("character_json_path") or ""
+                    )
+                    credential_filename_changed = (
+                        new_character_json_path != str(old_character_json_path or "")
+                    )
                     worker = SingleCharacterBackupWorker(
                         mgr.base_path,
                         new_data,
                         main_window,
+                        update_dependent_report=credential_filename_changed,
                     )
                     workers.add(worker)
 
