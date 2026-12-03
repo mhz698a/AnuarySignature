@@ -437,17 +437,26 @@ class CharacterEditDialog(QDialog):
 
     # Métodos de ayuda para los selectores y apertura de archivos
 
-    def _select_image_file(self, title: str) -> Path | None:
+    def _select_image_file(
+        self,
+        title: str,
+        start_directory: str | Path | None = None,
+    ) -> Path | None:
         """Select an image through a thumbnail gallery without shell enumeration."""
         settings = application_settings()
         dependent_root = get_dependent_path(settings)
-        start_directory = get_image_picker_start_directory(
-            settings,
-            pictures_directory=QStandardPaths.writableLocation(
-                QStandardPaths.StandardLocation.PicturesLocation
-            ),
-            dependent_root=dependent_root,
-        )
+        if start_directory is None:
+            start_directory = get_image_picker_start_directory(
+                settings,
+                pictures_directory=QStandardPaths.writableLocation(
+                    QStandardPaths.StandardLocation.PicturesLocation
+                ),
+                dependent_root=dependent_root,
+            )
+        else:
+            # The character's own folder is the authoritative starting point.
+            # Directory enumeration is performed by the gallery worker.
+            start_directory = str(Path(start_directory).expanduser())
 
         dialog = CharacterImagePickerDialog(
             self,
@@ -469,7 +478,10 @@ class CharacterEditDialog(QDialog):
         return selected_path
 
     def set_icon_file(self):
-        selected_path = self._select_image_file("Elegir Icono")
+        selected_path = self._select_image_file(
+            "Elegir Icono",
+            start_directory=self.current_character_path,
+        )
         if selected_path is None:
             return
 
@@ -722,7 +734,10 @@ class CharacterEditDialog(QDialog):
             QMessageBox.warning(self, "Advertencia", f"El archivo no existe:\n{full_path}")
 
     def set_bg_file(self):
-        selected_path = self._select_image_file("Elegir Fondo")
+        selected_path = self._select_image_file(
+            "Elegir Fondo",
+            start_directory=self.current_character_path,
+        )
         if selected_path is None:
             return
 
