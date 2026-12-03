@@ -276,6 +276,7 @@ class CharacterImagePickerDialog(QDialog):
 
         worker = ImageThumbnailWorker(target, generation)
         self._workers.add(worker)
+        _ACTIVE_PICKER_WORKERS.add(worker)
         worker.item_found.connect(self._on_item_found)
         worker.scan_finished.connect(self._on_scan_finished)
         worker.finished.connect(lambda w=worker: self._worker_finished(w))
@@ -283,6 +284,7 @@ class CharacterImagePickerDialog(QDialog):
 
     def _worker_finished(self, worker: ImageThumbnailWorker) -> None:
         self._workers.discard(worker)
+        _ACTIVE_PICKER_WORKERS.discard(worker)
         worker.deleteLater()
 
     def _on_item_found(
