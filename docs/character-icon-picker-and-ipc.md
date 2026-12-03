@@ -36,3 +36,10 @@ CatchEtude reintenta cada 20 segundos mientras haya eventos pendientes. Una noti
 El historial guarda el archivo de origen, el destino, el JSON modificado y el valor anterior de icon_path. Al deshacer, CatchEtude restaura el JSON y envía otra notificación para que AnuarySignature refleje y respalde el estado restaurado.
 
 Ninguna parte de este flujo realiza git commit, push ni sincronización remota automática de Structure. Los cambios permanecen locales y sujetos al flujo habitual de revisión y publicación.
+
+
+## Orden de la cuadrícula
+
+La galería muestra primero las carpetas y después los archivos de imagen. Dentro de cada grupo usa el orden lógico de nombres de Windows Explorer: la comparación no distingue mayúsculas y trata los bloques numéricos como números, por lo que Imagen 2 aparece antes que Imagen 10.
+
+En Windows se utiliza StrCmpLogicalW de Shlwapi; en otros entornos se aplica una comparación natural equivalente. La lista queda ordenada antes de comenzar a emitir elementos, y las miniaturas se decodifican y agregan progresivamente sin alterar su posición relativa.
