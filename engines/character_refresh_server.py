@@ -158,6 +158,14 @@ class CharacterRefreshServer(QObject):
         dependent_root = dependent_root_raw.resolve(strict=True)
 
         raw_credential_path = Path(raw_credential).expanduser()
+        raw_folder = raw_credential_path.parent
+        raw_album = raw_folder.parent
+        raw_year_dir = raw_album.parent
+        if not all(
+            self._is_plain_directory(path)
+            for path in (raw_year_dir, raw_album, raw_folder)
+        ):
+            raise ValueError("La ruta del personaje contiene directorios no válidos.")
         if not self._is_plain_file(raw_credential_path):
             raise ValueError("La credencial no es un archivo regular.")
         credential = raw_credential_path.resolve(strict=True)
