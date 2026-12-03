@@ -1,0 +1,43 @@
+name: Character image picker and refresh tests
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "character_visor/character_dialog.py"
+      - "character_visor/image_picker.py"
+      - "character_visor/image_picker_dialog.py"
+      - "character_visor/character_manager.py"
+      - "character_visor/character_row_item.py"
+      - "domain_visor/character_credential_backup_dialog.py"
+      - "engines/character_refresh_server.py"
+      - "engines/scene_view.py"
+      - "tests/test_character_image_picker.py"
+      - "tests/test_single_character_backup_worker.py"
+      - "tests/test_character_refresh.py"
+      - ".github/workflows/character-image-picker-tests.yml"
+  workflow_dispatch:
+
+jobs:
+  character-image-picker:
+    runs-on: windows-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pytest
+      - name: Compile changed runtime modules
+        run: |
+          python -m py_compile character_visor/character_dialog.py character_visor/image_picker.py character_visor/image_picker_dialog.py character_visor/character_manager.py character_visor/character_row_item.py domain_visor/character_credential_backup_dialog.py engines/character_refresh_server.py engines/scene_view.py
+      - name: Test image picker, backup performance and character refresh
+        run: |
+          python -m pytest tests/test_character_image_picker.py tests/test_single_character_backup_worker.py tests/test_character_refresh.py -q
