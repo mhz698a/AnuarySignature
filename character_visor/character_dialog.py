@@ -456,12 +456,14 @@ class CharacterEditDialog(QDialog):
         )
 
         dialog = QFileDialog(self, title, start_directory)
+        # Must be selected before configuring the dialog to avoid the Windows
+        # Shell's native thumbnail and metadata enumeration.
+        dialog.setOption(QFileDialog.Option.DontUseNativeDialog, True)
         dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
         dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptOpen)
         dialog.setNameFilter(
             "Imágenes (*.png *.jpg *.jpeg *.webp *.gif *.bmp);;Todos los archivos (*)"
         )
-        dialog.setOption(QFileDialog.Option.DontUseNativeDialog, True)
         dialog.setOption(QFileDialog.Option.ReadOnly, True)
         dialog.setViewMode(QFileDialog.ViewMode.List)
 
