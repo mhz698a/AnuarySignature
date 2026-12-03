@@ -295,17 +295,25 @@ class CharacterRefreshServer(QObject):
         operation_id = str(request.get("operation_id") or "")
 
         def completed(result: dict) -> None:
-            warnings = list(result.get("warnings") or [])
-            if warnings:
+            warnings = [str(item) for item in (result.get("warnings") or [])]
+            icon_warnings = [
+                warning for warning in warnings
+                if "icon_path" in warning.casefold()
+            ]
+            if icon_warnings:
                 self._reply(socket, {
                     "ok": False,
-                    "error": "partial_structure_backup",
+                    "error": "character_icon_backup_incomplete",
                     "retryable": True,
                     "refreshed": True,
                     "operation_id": operation_id,
-                    "message": "El personaje se actualizó, pero el respaldo tiene advertencias.",
+                    "message": "El icono se actualizó, pero no se pudo respaldar.",
                     "warnings": warnings,
                 })
+                status = (
+                    "El icono se actualizó, pero el respaldo de Structure "
+                    "del icono quedó pendiente: " + "; ".join(icon_warnings)
+                )
             else:
                 self._reply(socket, {
                     "ok": True,
@@ -313,16 +321,20 @@ class CharacterRefreshServer(QObject):
                     "refreshed": True,
                     "structure_backup": True,
                     "operation_id": operation_id,
+                    "warnings": warnings,
                     "character": {
                         "year": metadata["year"],
                         "name": character.get("name", ""),
                         "alterego": character.get("alterego", ""),
                     },
                 })
-            self.main_window.show_status_message(
-                "Icono de personaje actualizado y respaldado en Structure.",
-                7000,
-            )
+                status = "Icono y credencial respaldados en Structure."
+                if warnings:
+                    status += (
+                        " Otras observaciones del personaje: "
+                        + "; ".join(warnings)
+                    )
+            self.main_window.show_status_message(status, 10000 if warnings else 7000)
 
         def failed(message: str) -> None:
             self._reply(socket, {
