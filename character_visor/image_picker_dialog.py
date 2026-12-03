@@ -267,6 +267,7 @@ class CharacterImagePickerDialog(QDialog):
         self.path_edit.setText(str(target))
         self.image_list.clear()
         self._preview_images.clear()
+        self.selected_path = None
         self.preview.clear()
         self.preview.setText("Cargando miniaturas…")
         self.preview_name.clear()
@@ -279,13 +280,15 @@ class CharacterImagePickerDialog(QDialog):
         _ACTIVE_PICKER_WORKERS.add(worker)
         worker.item_found.connect(self._on_item_found)
         worker.scan_finished.connect(self._on_scan_finished)
-        worker.finished.connect(lambda w=worker: self._worker_finished(w))
+        worker.finished.connect(self._worker_finished)
+        worker.finished.connect(
+            lambda current=worker: _ACTIVE_PICKER_WORKERS.discard(current)
+        )
+        worker.finished.connect(worker.deleteLater)
         worker.start()
 
     def _worker_finished(self, worker: ImageThumbnailWorker) -> None:
         self._workers.discard(worker)
-        _ACTIVE_PICKER_WORKERS.discard(worker)
-        worker.deleteLater()
 
     def _on_item_found(
         self,
@@ -327,7 +330,8 @@ class CharacterImagePickerDialog(QDialog):
             )
         else:
             self.status_label.setText("No hay imágenes compatibles en esta carpeta.")
-        self.preview.setText("Selecciona una imagen para ver la vista previa")
+        if self.image_list.currentItem() is None:
+            self.preview.setText("Selecciona una imagen para ver la vista previa")
 
     def _selection_changed(self, current, _previous) -> None:
         self.selected_path = None
