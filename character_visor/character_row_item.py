@@ -319,8 +319,16 @@ class CharacterIconItem(QGraphicsItem):
                     new_character_json_path = str(
                         new_data.get("character_json_path") or ""
                     )
+                    old_credential_key = (
+                        os.path.normcase(os.path.abspath(old_character_json_path))
+                        if old_character_json_path else ""
+                    )
+                    new_credential_key = (
+                        os.path.normcase(os.path.abspath(new_character_json_path))
+                        if new_character_json_path else ""
+                    )
                     credential_filename_changed = (
-                        new_character_json_path != str(old_character_json_path or "")
+                        new_credential_key != old_credential_key
                     )
                     worker = SingleCharacterBackupWorker(
                         mgr.base_path,
