@@ -44,6 +44,18 @@ class CharacterRefreshServer(QObject):
         return stat.S_ISREG(info.st_mode)
 
     @staticmethod
+    def _is_plain_directory(path: Path) -> bool:
+        try:
+            info = path.lstat()
+        except OSError:
+            return False
+        if stat.S_ISLNK(info.st_mode):
+            return False
+        if getattr(info, "st_file_attributes", 0) & 0x400:
+            return False
+        return stat.S_ISDIR(info.st_mode)
+
+    @staticmethod
     def _within(path: Path, root: Path) -> bool:
         try:
             path.relative_to(root)
@@ -140,18 +152,26 @@ class CharacterRefreshServer(QObject):
         if not raw_credential:
             raise ValueError("Falta credential_path.")
 
-        dependent_root = Path(self.main_window.dependent_path).expanduser().resolve(
-            strict=True
-        )
-        credential = Path(raw_credential).expanduser().resolve(strict=True)
+        dependent_root_raw = Path(self.main_window.dependent_path).expanduser()
+        if not self._is_plain_directory(dependent_root_raw):
+            raise ValueError("La unidad dependiente configurada no está disponible.")
+        dependent_root = dependent_root_raw.resolve(strict=True)
+
+        raw_credential_path = Path(raw_credential).expanduser()
+        if not self._is_plain_file(raw_credential_path):
+            raise ValueError("La credencial no es un archivo regular.")
+        credential = raw_credential_path.resolve(strict=True)
         if not self._within(credential, dependent_root):
             raise ValueError("La credencial está fuera de la unidad dependiente.")
-        if not self._is_plain_file(credential):
-            raise ValueError("La credencial no es un archivo regular.")
 
         folder = credential.parent
         album = folder.parent
         year_dir = album.parent
+        if not all(
+            self._is_plain_directory(path)
+            for path in (year_dir, album, folder)
+        ):
+            raise ValueError("La ruta del personaje contiene directorios no válidos.")
         if not year_dir.name.isdigit() or len(year_dir.name) != 4:
             raise ValueError("La ruta no contiene un directorio de año válido.")
         year = int(year_dir.name)
@@ -178,20 +198,26 @@ class CharacterRefreshServer(QObject):
         icon_path: Path | None = None
         if raw_icon:
             icon_candidate = Path(raw_icon).expanduser()
-            if not icon_candidate.is_absolute():
+            is_relative_icon = not icon_candidate.is_absolute()
+            if is_relative_icon:
                 icon_candidate = folder / icon_candidate
+            if not self._is_plain_file(icon_candidate):
+                raise ValueError("La imagen seleccionada no es un archivo regular.")
             icon_path = icon_candidate.resolve(strict=True)
             if (
-                not self._within(icon_path, folder.resolve())
-                or not self._is_plain_file(icon_path)
+                (is_relative_icon and not self._within(icon_path, folder.resolve()))
                 or icon_path.suffix.lower() not in self.IMAGE_EXTENSIONS
             ):
-                raise ValueError("La imagen no es un recurso regular dentro de la carpeta del personaje.")
+                raise ValueError("La ruta o el formato de la imagen no son válidos.")
 
         if requested_icon is not None:
             requested_value = str(requested_icon or "").strip()
             if requested_value != raw_icon:
                 raise ValueError("icon_path no coincide con el valor guardado en la credencial.")
+
+        expected_folder = request.get("folder_name")
+        if expected_folder is not None and str(expected_folder) != folder.name:
+            raise ValueError("El nombre de carpeta recibido no coincide con la credencial.")
 
         expected_year = request.get("year")
         if expected_year is not None and int(expected_year) != year:
