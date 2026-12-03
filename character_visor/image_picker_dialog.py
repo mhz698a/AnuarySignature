@@ -292,8 +292,10 @@ class CharacterImagePickerDialog(QDialog):
         worker.finished.connect(worker.deleteLater)
         worker.start()
 
-    def _worker_finished(self, worker: ImageThumbnailWorker) -> None:
-        self._workers.discard(worker)
+    def _worker_finished(self) -> None:
+        worker = self.sender()
+        if worker is not None:
+            self._workers.discard(worker)
 
     def _on_item_found(
         self,
