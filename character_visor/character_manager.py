@@ -429,6 +429,7 @@ class CharacterManager:
             folder_name = folder_parts[2]
             birthday = folder_parts[3]
             age = int(folder_parts[4])
+            datetime.datetime.strptime(birthday, "%Y-%m-%d")
         except (TypeError, ValueError) as error:
             raise ValueError("Los metadatos de la carpeta de personaje no son válidos.") from error
 
