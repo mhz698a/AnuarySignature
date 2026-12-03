@@ -1,9 +1,12 @@
 """Visual, cancellable image picker with progressive thumbnail loading."""
 from __future__ import annotations
 
+import ctypes
 import os
+import re
 import stat
 import threading
+from functools import cmp_to_key
 from pathlib import Path
 
 from PyQt6.QtCore import QSize, Qt, QThread, pyqtSignal
@@ -29,6 +32,55 @@ from domain_visor.theme import Theme
 
 IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"})
 _ACTIVE_PICKER_WORKERS: set["ImageThumbnailWorker"] = set()
+
+
+# Use the same logical, case-insensitive comparison as the Windows shell for
+# the default Name-ascending view. Numeric runs are compared as numbers.
+_SHLWAPI = None
+_STR_CMP_LOGICAL_W = None
+if os.name == "nt":
+    try:
+        _SHLWAPI = ctypes.WinDLL("shlwapi", use_last_error=True)
+        _STR_CMP_LOGICAL_W = _SHLWAPI.StrCmpLogicalW
+        _STR_CMP_LOGICAL_W.argtypes = (
+            ctypes.c_wchar_p,
+            ctypes.c_wchar_p,
+        )
+        _STR_CMP_LOGICAL_W.restype = ctypes.c_int
+    except (AttributeError, OSError):
+        _SHLWAPI = None
+        _STR_CMP_LOGICAL_W = None
+
+
+def _natural_name_key(name: str) -> tuple:
+    """Portable fallback matching Windows' numeric, case-insensitive order."""
+    return tuple(
+        (1, int(part)) if part.isdigit() else (0, part.casefold())
+        for part in re.split(r"(\\d+)", name)
+    )
+
+
+def _compare_windows_names(left: str, right: str) -> int:
+    """Compare names with Windows Explorer-style logical ordering."""
+    if _STR_CMP_LOGICAL_W is not None:
+        comparison = int(_STR_CMP_LOGICAL_W(left, right))
+        if comparison:
+            return -1 if comparison < 0 else 1
+
+    left_key = _natural_name_key(left)
+    right_key = _natural_name_key(right)
+    return (left_key > right_key) - (left_key < right_key)
+
+
+def _compare_picker_entries(left: tuple, right: tuple) -> int:
+    """Sort directories first, then names in Windows logical order.
+
+    Entry shape: (is_file, name, path, is_directory).
+    """
+    directory_group = int(bool(left[0])) - int(bool(right[0]))
+    if directory_group:
+        return directory_group
+    return _compare_windows_names(str(left[1]), str(right[1]))
 
 
 def _is_plain_directory(path: Path) -> bool:
@@ -98,7 +150,9 @@ class ImageThumbnailWorker(QThread):
                         (not is_directory, path.name.casefold(), path, is_directory)
                     )
 
-            entries.sort(key=lambda item: (item[0], item[1]))
+            # Sort before emitting any item so incremental rendering never
+            # changes the final Windows-style order of the grid.
+            entries.sort(key=cmp_to_key(_compare_picker_entries))
             for _file_sort, _name_sort, path, is_directory in entries:
                 if self._cancel.is_set():
                     return
