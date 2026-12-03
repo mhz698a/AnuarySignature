@@ -184,6 +184,12 @@ def test_picker_emits_grid_placeholders_before_progressive_thumbnails(tmp_path):
 
     worker = ImageThumbnailWorker(tmp_path, generation=7)
     events = []
+    progress = []
+    worker.scan_progress.connect(
+        lambda generation, completed, total: progress.append(
+            (generation, completed, total)
+        )
+    )
     worker.item_found.connect(
         lambda generation, path, is_directory: events.append(
             ("item", generation, Path(path).name, is_directory)
@@ -216,3 +222,10 @@ def test_picker_emits_grid_placeholders_before_progressive_thumbnails(tmp_path):
         "Imagen 10.png",
     ]
     assert all(event[3] for event in thumbnail_events)
+    assert progress == [
+        (7, 0, 4),
+        (7, 1, 4),
+        (7, 2, 4),
+        (7, 3, 4),
+        (7, 4, 4),
+    ]

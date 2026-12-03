@@ -113,6 +113,7 @@ class ImageThumbnailWorker(QThread):
     item_found = pyqtSignal(int, str, bool)
     thumbnail_found = pyqtSignal(int, str, object)
     item_removed = pyqtSignal(int, str)
+    scan_progress = pyqtSignal(int, int, int)
     scan_finished = pyqtSignal(int, int, str)
 
     def __init__(self, directory: Path, generation: int):
@@ -158,6 +159,9 @@ class ImageThumbnailWorker(QThread):
             # previews independently. A slow thumbnail can never move later
             # entries ahead of an earlier name.
             entries.sort(key=cmp_to_key(_compare_picker_entries))
+            total = len(entries)
+            completed = 0
+            self.scan_progress.emit(self.generation, completed, total)
             image_entries = []
             for _file_sort, _name_sort, path, is_directory in entries:
                 if self._cancel.is_set():
@@ -167,6 +171,10 @@ class ImageThumbnailWorker(QThread):
                 )
                 if is_directory:
                     count += 1
+                    completed += 1
+                    self.scan_progress.emit(
+                        self.generation, completed, total
+                    )
                 else:
                     image_entries.append(path)
 
@@ -181,11 +189,15 @@ class ImageThumbnailWorker(QThread):
                     image = QImage()
                 if image.isNull():
                     self.item_removed.emit(self.generation, str(path))
-                    continue
-                self.thumbnail_found.emit(
-                    self.generation, str(path), image
+                else:
+                    self.thumbnail_found.emit(
+                        self.generation, str(path), image
+                    )
+                    count += 1
+                completed += 1
+                self.scan_progress.emit(
+                    self.generation, completed, total
                 )
-                count += 1
         except OSError as error:
             error_message = str(error)
         if not self._cancel.is_set():
@@ -356,6 +368,7 @@ class CharacterImagePickerDialog(QDialog):
         worker.item_found.connect(self._on_item_found)
         worker.thumbnail_found.connect(self._on_thumbnail_found)
         worker.item_removed.connect(self._on_item_removed)
+        worker.scan_progress.connect(self._on_scan_progress)
         worker.scan_finished.connect(self._on_scan_finished)
         worker.finished.connect(self._worker_finished)
         worker.finished.connect(
@@ -427,6 +440,18 @@ class CharacterImagePickerDialog(QDialog):
         row = self.image_list.row(item)
         if row >= 0:
             self.image_list.takeItem(row)
+
+    def _on_scan_progress(
+        self,
+        generation: int,
+        completed: int,
+        total: int,
+    ) -> None:
+        if generation != self._generation:
+            return
+        self.status_label.setText(
+            f"[{completed}/{total}] Leyendo únicamente esta carpeta…"
+        )
 
     def _on_scan_finished(self, generation: int, count: int, error: str) -> None:
         if generation != self._generation:

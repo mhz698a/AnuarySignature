@@ -43,3 +43,8 @@ Ninguna parte de este flujo realiza git commit, push ni sincronización remota a
 La galería muestra primero las carpetas y después los archivos de imagen. Dentro de cada grupo usa el orden lógico de nombres de Windows Explorer: la comparación no distingue mayúsculas y trata los bloques numéricos como números, por lo que Imagen 2 aparece antes que Imagen 10.
 
 En Windows se utiliza StrCmpLogicalW de Shlwapi; en otros entornos se aplica una comparación natural equivalente. Primero se insertan en la cuadrícula todos los nombres y sus posiciones definitivas, ya ordenados como en Windows Explorer. Después comienza la decodificación de miniaturas en segundo plano: cada miniatura reemplaza el icono provisional de su propia celda, sin insertar, reordenar ni desplazar los elementos que ya aparecieron. Así la estructura visual se muestra de inmediato y las miniaturas se completan progresivamente, incluso cuando una imagen tarda más que las siguientes. Los archivos que no puedan decodificarse se retiran de la cuadrícula en vez de quedar como opciones de selección inválidas.
+
+
+## Progreso de carga
+
+Mientras se prepara la cuadrícula, el estado del selector muestra el avance en formato `[cargados/total] Leyendo únicamente esta carpeta…`. Las carpetas cuentan al insertarse y las imágenes cuando termina su miniatura (o se descartan si no pueden leerse). Al finalizar, el estado vuelve al conteo de elementos visibles que ya mostraba la galería.
