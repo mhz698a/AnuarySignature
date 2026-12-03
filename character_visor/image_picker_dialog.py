@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import stat
 import threading
 from pathlib import Path
 
@@ -36,6 +37,18 @@ def _is_reparse_point(path: Path) -> bool:
     except OSError:
         return True
     return bool(getattr(info, "st_file_attributes", 0) & 0x400)
+
+
+def _is_plain_directory(path: Path) -> bool:
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    if stat.S_ISLNK(info.st_mode):
+        return False
+    if getattr(info, "st_file_attributes", 0) & 0x400:
+        return False
+    return stat.S_ISDIR(info.st_mode)
 
 
 def _is_regular_image(path: Path) -> bool:
@@ -81,9 +94,11 @@ class ImageThumbnailWorker(QThread):
         error_message = ""
         try:
             # Only inspect the current directory. No recursive traversal.
+            if not _is_plain_directory(self.directory):
+                raise NotADirectoryError(str(self.directory))
             entries = sorted(
                 self.directory.iterdir(),
-                key=lambda item: (not item.is_dir(), item.name.casefold()),
+                key=lambda item: (not _is_plain_directory(item), item.name.casefold()),
             )
             for path in entries:
                 if self._cancel.is_set():
@@ -91,7 +106,7 @@ class ImageThumbnailWorker(QThread):
                 try:
                     if path.is_symlink() or _is_reparse_point(path):
                         continue
-                    if path.is_dir():
+                    if _is_plain_directory(path):
                         self.item_found.emit(
                             self.generation, str(path), True, QImage()
                         )
@@ -249,14 +264,9 @@ class CharacterImagePickerDialog(QDialog):
         self.load_directory(self.current_directory)
 
     def load_directory(self, directory: str | Path) -> None:
-        target = Path(directory).expanduser()
-        try:
-            target = target.resolve(strict=True)
-            if not target.is_dir():
-                raise NotADirectoryError(str(target))
-        except (OSError, RuntimeError) as error:
-            QMessageBox.warning(self, "Carpeta no disponible", str(error))
-            return
+        # Resolve the path lexically only; directory checks and enumeration
+        # run in ImageThumbnailWorker, never in the GUI thread.
+        target = Path(os.path.abspath(str(Path(directory).expanduser())))
 
         self._generation += 1
         generation = self._generation
