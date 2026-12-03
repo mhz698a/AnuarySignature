@@ -202,11 +202,6 @@ class VasculumApp(QMainWindow):
         from engines.character_refresh_server import CharacterRefreshServer
 
         self.character_refresh_server = CharacterRefreshServer(self)
-        if not self.character_refresh_server.start():
-            self.show_status_message(
-                "No se pudo iniciar el servicio local de actualización de personajes.",
-                10000,
-            )
 
     def init_ui(self):
         self.character_manager = CharacterManager(base_path=self.dependent_path)
@@ -501,6 +496,11 @@ class VasculumApp(QMainWindow):
         if self._closing_application:
             return
         self._startup_complete = True
+        if not self.character_refresh_server.start():
+            self.show_status_message(
+                "No se pudo iniciar el servicio local de actualización de personajes.",
+                10000,
+            )
         self.trigger_render()
         try:
             from engines.character_cache_sync import CharacterCacheSyncService
