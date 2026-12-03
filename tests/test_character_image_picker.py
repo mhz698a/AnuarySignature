@@ -6,6 +6,8 @@ from character_visor.image_picker import (
     remember_image_picker_directory,
 )
 from character_visor.character_dialog import CharacterEditDialog
+from character_visor.image_picker_dialog import _compare_picker_entries
+from functools import cmp_to_key
 
 
 class FakeSettings:
@@ -145,3 +147,22 @@ def test_character_background_picker_starts_in_the_character_folder(tmp_path):
 
     assert dialog.start_directory == character_folder
     assert dialog.txt_bg_path.value == "background.png"
+
+
+
+def test_visual_picker_orders_folders_and_files_like_windows_explorer():
+    entries = [
+        (True, "Imagen 10.png", None, False),
+        (False, "Carpeta 10", None, True),
+        (True, "Imagen 2.png", None, False),
+        (False, "Carpeta 2", None, True),
+    ]
+
+    entries.sort(key=cmp_to_key(_compare_picker_entries))
+
+    assert [entry[1] for entry in entries] == [
+        "Carpeta 2",
+        "Carpeta 10",
+        "Imagen 2.png",
+        "Imagen 10.png",
+    ]
