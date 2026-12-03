@@ -22,14 +22,16 @@ def _character_paths(root: Path):
     )
     folder.mkdir(parents=True)
     credential = folder / "__Demo__.json"
-    image = folder / "portrait.png"
+    assets = folder / "assets"
+    assets.mkdir()
+    image = assets / "portrait.png"
     image.write_bytes(b"test-image")
     credential.write_text(
         json.dumps({
             "character_data": {
                 "name": "Demo",
                 "alterego": "alias",
-                "icon_path": image.name,
+                "icon_path": "assets/" + image.name,
             }
         }),
         encoding="utf-8",
@@ -44,13 +46,13 @@ def test_character_refresh_server_accepts_current_relative_icon(tmp_path):
     validated, payload, metadata = server._validate_request({
         "cmd": "refresh_character",
         "credential_path": str(credential),
-        "icon_path": image.name,
+        "icon_path": "assets/" + image.name,
         "folder_name": folder.name,
         "year": 2025,
     })
 
     assert validated == credential
-    assert payload["character_data"]["icon_path"] == image.name
+    assert payload["character_data"]["icon_path"] == "assets/" + image.name
     assert metadata["icon_path"] == str(image.resolve())
 
 
