@@ -457,10 +457,7 @@ class CharacterEditDialog(QDialog):
         selected_path = dialog.selected_path
         if selected_path is None:
             return None
-        try:
-            selected_path = selected_path.resolve(strict=True)
-        except OSError:
-            return None
+        selected_path = Path(selected_path)
         remember_image_picker_directory(
             settings,
             selected_path,
