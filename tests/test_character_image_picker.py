@@ -48,13 +48,13 @@ def test_picker_skips_remembered_directory_inside_dependent_drive(tmp_path):
     assert result == str(pictures)
 
 
-def test_picker_falls_back_to_user_home_when_pictures_is_unavailable(tmp_path):
+def test_picker_uses_home_candidate_when_no_external_folder_is_remembered(tmp_path):
     home = tmp_path / "home"
     home.mkdir()
-    settings = FakeSettings(str(tmp_path / "missing"))
+    settings = FakeSettings()
 
     result = get_image_picker_start_directory(
-        settings, tmp_path / "missing-pictures", home, tmp_path / "dependent"
+        settings, None, home, tmp_path / "dependent"
     )
 
     assert result == str(home)
