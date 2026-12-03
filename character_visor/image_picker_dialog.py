@@ -1,0 +1,400 @@
+"""Visual, cancellable image picker with progressive thumbnail loading."""
+from __future__ import annotations
+
+import os
+import threading
+from pathlib import Path
+
+from PyQt6.QtCore import QSize, Qt, QThread, pyqtSignal
+from PyQt6.QtGui import QIcon, QImage, QImageReader, QPixmap
+from PyQt6.QtWidgets import (
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPushButton,
+    QSplitter,
+    QStyle,
+    QVBoxLayout,
+    QWidget,
+)
+
+from domain_visor.theme import Theme
+
+
+IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"})
+_ACTIVE_PICKER_WORKERS: set["ImageThumbnailWorker"] = set()
+
+
+def _is_reparse_point(path: Path) -> bool:
+    try:
+        info = path.lstat()
+    except OSError:
+        return True
+    return bool(getattr(info, "st_file_attributes", 0) & 0x400)
+
+
+def _is_regular_image(path: Path) -> bool:
+    try:
+        return (
+            not path.is_symlink()
+            and not _is_reparse_point(path)
+            and path.is_file()
+            and path.suffix.lower() in IMAGE_EXTENSIONS
+        )
+    except OSError:
+        return False
+
+
+def _read_preview(path: Path, limit: int = 512) -> QImage:
+    reader = QImageReader(str(path))
+    reader.setAutoTransform(True)
+    source_size = reader.size()
+    if source_size.isValid():
+        target = source_size.scaled(
+            QSize(limit, limit),
+            Qt.AspectRatioMode.KeepAspectRatio,
+        )
+        reader.setScaledSize(target)
+    return reader.read()
+
+
+class ImageThumbnailWorker(QThread):
+    item_found = pyqtSignal(int, str, bool, object)
+    scan_finished = pyqtSignal(int, int, str)
+
+    def __init__(self, directory: Path, generation: int):
+        super().__init__()
+        self.directory = Path(directory)
+        self.generation = int(generation)
+        self._cancel = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancel.set()
+
+    def run(self) -> None:
+        count = 0
+        error_message = ""
+        try:
+            # Only inspect the current directory. No recursive traversal.
+            entries = sorted(
+                self.directory.iterdir(),
+                key=lambda item: (not item.is_dir(), item.name.casefold()),
+            )
+            for path in entries:
+                if self._cancel.is_set():
+                    return
+                try:
+                    if path.is_symlink() or _is_reparse_point(path):
+                        continue
+                    if path.is_dir():
+                        self.item_found.emit(
+                            self.generation, str(path), True, QImage()
+                        )
+                        count += 1
+                        continue
+                    if not _is_regular_image(path):
+                        continue
+                    image = _read_preview(path)
+                    if image.isNull():
+                        continue
+                    self.item_found.emit(
+                        self.generation, str(path), False, image
+                    )
+                    count += 1
+                except OSError:
+                    continue
+        except OSError as error:
+            error_message = str(error)
+        if not self._cancel.is_set():
+            self.scan_finished.emit(self.generation, count, error_message)
+
+
+class CharacterImagePickerDialog(QDialog):
+    """Browse images as thumbnails, with a larger preview before selection."""
+
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        title: str = "Elegir imagen",
+        start_directory: str | Path | None = None,
+    ):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setMinimumSize(920, 620)
+        self.resize(1080, 720)
+        self.selected_path: Path | None = None
+        self._generation = 0
+        self._workers: set[ImageThumbnailWorker] = set()
+        self._preview_images: dict[str, QImage] = {}
+        self._directory_icons: dict[str, QIcon] = {}
+
+        self.setStyleSheet(f"""
+            QDialog, QWidget {{
+                background-color: {Theme.APP_BACKGROUND};
+                color: {Theme.TEXT_WHITE};
+                font-family: Arial;
+                font-size: 11px;
+            }}
+            QLineEdit {{
+                background: #2d2d2d;
+                border: 1px solid #555555;
+                border-radius: 4px;
+                padding: 6px;
+                color: #ffffff;
+            }}
+            QPushButton {{
+                background: #2d2d2d;
+                border: 1px solid #555555;
+                border-radius: 4px;
+                padding: 6px 12px;
+                color: #ffffff;
+                font-weight: bold;
+            }}
+            QPushButton:hover {{
+                background: #3e3e42;
+                border-color: #85c1e9;
+            }}
+            QListWidget {{
+                background: #202020;
+                border: 1px solid #444444;
+                color: #ffffff;
+                outline: 0;
+            }}
+            QListWidget::item {{
+                padding: 5px;
+                border: 1px solid transparent;
+            }}
+            QListWidget::item:selected {{
+                background: #303b48;
+                border: 1px solid #85c1e9;
+            }}
+            QLabel#imagePreview {{
+                background: #151515;
+                border: 1px solid #444444;
+            }}
+        """)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(12, 12, 12, 12)
+        root.setSpacing(8)
+
+        navigation = QHBoxLayout()
+        self.path_edit = QLineEdit()
+        self.path_edit.returnPressed.connect(self._navigate_from_text)
+        self.up_button = QPushButton("Arriba")
+        self.up_button.clicked.connect(self._navigate_up)
+        self.browse_button = QPushButton("Elegir carpeta")
+        self.browse_button.clicked.connect(self._browse_directory)
+        self.reload_button = QPushButton("Recargar")
+        self.reload_button.clicked.connect(lambda: self.load_directory(self.current_directory))
+        navigation.addWidget(self.path_edit, 1)
+        navigation.addWidget(self.up_button)
+        navigation.addWidget(self.browse_button)
+        navigation.addWidget(self.reload_button)
+        root.addLayout(navigation)
+
+        splitter = QSplitter(Qt.Orientation.Horizontal, self)
+        self.image_list = QListWidget(splitter)
+        self.image_list.setViewMode(QListWidget.ViewMode.IconMode)
+        self.image_list.setMovement(QListWidget.Movement.Static)
+        self.image_list.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self.image_list.setFlow(QListWidget.Flow.LeftToRight)
+        self.image_list.setWrapping(True)
+        self.image_list.setIconSize(QSize(92, 92))
+        self.image_list.setGridSize(QSize(128, 132))
+        self.image_list.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
+        self.image_list.currentItemChanged.connect(self._selection_changed)
+        self.image_list.itemDoubleClicked.connect(self._item_double_clicked)
+
+        preview_panel = QWidget(splitter)
+        preview_layout = QVBoxLayout(preview_panel)
+        preview_layout.setContentsMargins(10, 6, 6, 6)
+        self.preview = QLabel("Selecciona una imagen para ver la vista previa")
+        self.preview.setObjectName("imagePreview")
+        self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview.setMinimumSize(300, 300)
+        self.preview.setWordWrap(True)
+        self.preview_name = QLabel("")
+        self.preview_name.setWordWrap(True)
+        self.preview_name.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview_layout_status = QLabel("Las miniaturas se cargan progresivamente.")
+        self.preview_layout_status.setWordWrap(True)
+        preview_layout.addWidget(self.preview, 1)
+        preview_layout.addWidget(self.preview_name)
+        preview_layout.addWidget(self.preview_layout_status)
+        splitter.addWidget(self.image_list)
+        splitter.addWidget(preview_panel)
+        splitter.setSizes([650, 380])
+        root.addWidget(splitter, 1)
+
+        footer = QHBoxLayout()
+        self.status_label = QLabel("Preparando carpeta…")
+        self.status_label.setWordWrap(True)
+        self.cancel_button = QPushButton("Cancelar")
+        self.cancel_button.clicked.connect(self.reject)
+        self.choose_button = QPushButton("Seleccionar imagen")
+        self.choose_button.setEnabled(False)
+        self.choose_button.clicked.connect(self._accept_selection)
+        footer.addWidget(self.status_label, 1)
+        footer.addWidget(self.cancel_button)
+        footer.addWidget(self.choose_button)
+        root.addLayout(footer)
+
+        self.current_directory = Path(start_directory or Path.home()).expanduser()
+        self.load_directory(self.current_directory)
+
+    def load_directory(self, directory: str | Path) -> None:
+        target = Path(directory).expanduser()
+        try:
+            target = target.resolve(strict=True)
+            if not target.is_dir():
+                raise NotADirectoryError(str(target))
+        except (OSError, RuntimeError) as error:
+            QMessageBox.warning(self, "Carpeta no disponible", str(error))
+            return
+
+        self._generation += 1
+        generation = self._generation
+        for worker in tuple(self._workers):
+            worker.cancel()
+
+        self.current_directory = target
+        self.path_edit.setText(str(target))
+        self.image_list.clear()
+        self._preview_images.clear()
+        self.preview.clear()
+        self.preview.setText("Cargando miniaturas…")
+        self.preview_name.clear()
+        self.choose_button.setEnabled(False)
+        self.status_label.setText("Leyendo únicamente esta carpeta…")
+        self.up_button.setEnabled(target.parent != target)
+
+        worker = ImageThumbnailWorker(target, generation)
+        self._workers.add(worker)
+        worker.item_found.connect(self._on_item_found)
+        worker.scan_finished.connect(self._on_scan_finished)
+        worker.finished.connect(lambda w=worker: self._worker_finished(w))
+        worker.start()
+
+    def _worker_finished(self, worker: ImageThumbnailWorker) -> None:
+        self._workers.discard(worker)
+        worker.deleteLater()
+
+    def _on_item_found(
+        self,
+        generation: int,
+        path_value: str,
+        is_directory: bool,
+        image: QImage,
+    ) -> None:
+        if generation != self._generation:
+            return
+        path = Path(path_value)
+        item = QListWidgetItem(path.name)
+        item.setData(Qt.ItemDataRole.UserRole, path_value)
+        item.setData(Qt.ItemDataRole.UserRole + 1, bool(is_directory))
+        if is_directory:
+            icon = self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
+            item.setIcon(icon)
+            item.setToolTip("Abrir carpeta")
+        else:
+            preview = QImage(image)
+            self._preview_images[path_value] = preview
+            thumb = preview.scaled(
+                QSize(92, 92),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            item.setIcon(QIcon(QPixmap.fromImage(thumb)))
+            item.setToolTip(path.name)
+        self.image_list.addItem(item)
+
+    def _on_scan_finished(self, generation: int, count: int, error: str) -> None:
+        if generation != self._generation:
+            return
+        if error:
+            self.status_label.setText(f"No se pudo leer la carpeta: {error}")
+        elif count:
+            self.status_label.setText(
+                f"{count} elementos visibles. Doble clic en una carpeta para entrar."
+            )
+        else:
+            self.status_label.setText("No hay imágenes compatibles en esta carpeta.")
+        self.preview.setText("Selecciona una imagen para ver la vista previa")
+
+    def _selection_changed(self, current, _previous) -> None:
+        self.selected_path = None
+        self.choose_button.setEnabled(False)
+        if current is None:
+            self.preview.clear()
+            self.preview_name.clear()
+            self.preview.setText("Selecciona una imagen para ver la vista previa")
+            return
+
+        raw_path = str(current.data(Qt.ItemDataRole.UserRole) or "")
+        if current.data(Qt.ItemDataRole.UserRole + 1):
+            self.preview.clear()
+            self.preview.setText("Carpeta. Doble clic para abrir.")
+            self.preview_name.setText(raw_path)
+            return
+
+        image = self._preview_images.get(raw_path)
+        if image is None or image.isNull():
+            return
+        self.selected_path = Path(raw_path)
+        pixmap = QPixmap.fromImage(image)
+        self.preview.setPixmap(
+            pixmap.scaled(
+                self.preview.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+        self.preview_name.setText(Path(raw_path).name)
+        self.choose_button.setEnabled(True)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        current = self.image_list.currentItem()
+        if current is not None and not current.data(Qt.ItemDataRole.UserRole + 1):
+            self._selection_changed(current, None)
+
+    def _item_double_clicked(self, item: QListWidgetItem) -> None:
+        path_value = str(item.data(Qt.ItemDataRole.UserRole) or "")
+        if item.data(Qt.ItemDataRole.UserRole + 1):
+            self.load_directory(path_value)
+        else:
+            self._accept_selection()
+
+    def _accept_selection(self) -> None:
+        if self.selected_path is None or not self.selected_path.is_file():
+            return
+        self.accept()
+
+    def _navigate_from_text(self) -> None:
+        self.load_directory(self.path_edit.text().strip())
+
+    def _navigate_up(self) -> None:
+        parent = self.current_directory.parent
+        if parent != self.current_directory:
+            self.load_directory(parent)
+
+    def _browse_directory(self) -> None:
+        dialog = QFileDialog(self, "Elegir carpeta", str(self.current_directory))
+        dialog.setOption(QFileDialog.Option.DontUseNativeDialog, True)
+        dialog.setFileMode(QFileDialog.FileMode.Directory)
+        dialog.setOption(QFileDialog.Option.ShowDirsOnly, True)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            folders = dialog.selectedFiles()
+            if folders:
+                self.load_directory(folders[0])
+
+    def closeEvent(self, event) -> None:
+        for worker in tuple(self._workers):
+            worker.cancel()
+        super().closeEvent(event)
