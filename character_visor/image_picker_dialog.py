@@ -407,6 +407,11 @@ class CharacterImagePickerDialog(QDialog):
             if folders:
                 self.load_directory(folders[0])
 
+    def done(self, result: int) -> None:
+        for worker in tuple(self._workers):
+            worker.cancel()
+        super().done(result)
+
     def closeEvent(self, event) -> None:
         for worker in tuple(self._workers):
             worker.cancel()
