@@ -121,3 +121,62 @@ def test_thumbnail_worker_lists_only_the_current_directory(tmp_path):
     assert nested_image.resolve() not in paths
     thumbnails = [item for item in entries if not item[2]]
     assert thumbnails and not thumbnails[0][3].isNull()
+
+
+from character_visor.character_manager import CharacterManager
+
+
+def test_refresh_character_from_credential_updates_only_matching_cached_entry(tmp_path):
+    year = 2025
+    prefix = f"{max(0, year - 2003):02d}"
+    folder = (
+        tmp_path / str(year) / f"{prefix}. album"
+        / f"{prefix}. 01;alias;Demo;2000-01-01;24"
+    )
+    folder.mkdir(parents=True)
+    credential = folder / "__Demo__.json"
+    payload = {
+        "character_data": {
+            "name": "Demo",
+            "alterego": "alias",
+            "icon_path": "portrait.png",
+            "background_path": "",
+        }
+    }
+    credential.write_text(json.dumps(payload), encoding="utf-8")
+    cache_path = tmp_path / "cache.json"
+    manager = CharacterManager(
+        base_path=tmp_path,
+        cache_path=cache_path,
+        infrastructure_path=tmp_path / "infrastructure.json",
+    )
+    untouched = {
+        "name": "Other",
+        "alterego": "other",
+        "character_json_path": str(tmp_path / "other.json"),
+        "icon_path": "other.png",
+    }
+    manager._cache[str(year)] = [
+        {
+            "name": "Demo",
+            "alterego": "alias",
+            "character_json_path": str(credential),
+            "position": 1,
+            "icon_path": "old.png",
+            "color_group": "Retain this metadata",
+        },
+        untouched,
+    ]
+
+    refreshed = manager.refresh_character_from_credential(
+        credential,
+        payload,
+    )
+
+    cached = manager._cache[str(year)]
+    assert cached[0]["icon_path"] == "portrait.png"
+    assert cached[0]["character_json_path"] == str(credential.resolve())
+    assert cached[0]["color_group"] == "Retain this metadata"
+    assert cached[1] == untouched
+    assert refreshed["position"] == 1
+    assert json.loads(cache_path.read_text(encoding="utf-8"))[str(year)][0]["icon_path"] == "portrait.png"
