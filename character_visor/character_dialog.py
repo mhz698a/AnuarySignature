@@ -6,11 +6,17 @@ import traceback
 from pathlib import Path
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QLineEdit,
-    QComboBox, QPushButton, QMessageBox, QFileDialog, QScrollArea, QWidget,
+    QComboBox, QPushButton, QMessageBox, QScrollArea, QWidget,
     QListWidget, QListWidgetItem, QTabWidget
 )
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import Qt, pyqtSignal, QStandardPaths
 from domain_visor.theme import Theme
+from engines.runtime_config import application_settings, get_dependent_path
+from character_visor.image_picker import (
+    get_image_picker_start_directory,
+    remember_image_picker_directory,
+)
+from character_visor.image_picker_dialog import CharacterImagePickerDialog
 from character_visor.raw_json_editor import RawJSONEditorDialog
 from character_visor.type_underwear_editor import load_global_type_underwear, TypeUnderwearEditorDialog
 from character_visor.knowledge_wardrobe import (
@@ -431,33 +437,73 @@ class CharacterEditDialog(QDialog):
 
     # Métodos de ayuda para los selectores y apertura de archivos
 
-    def get_start_directory(self) -> str:
-        for char_path in (Path(self.current_character_path), self.initial_character_path):
-            if char_path.is_dir():
-                return str(char_path)
-        return str(Path.cwd())
+    def _select_image_file(
+        self,
+        title: str,
+        start_directory: str | Path | None = None,
+    ) -> Path | None:
+        """Select an image through a thumbnail gallery without shell enumeration."""
+        settings = None
+        dependent_root = None
+        if start_directory is None:
+            settings = application_settings()
+            dependent_root = get_dependent_path(settings)
+            start_directory = get_image_picker_start_directory(
+                settings,
+                pictures_directory=QStandardPaths.writableLocation(
+                    QStandardPaths.StandardLocation.PicturesLocation
+                ),
+                dependent_root=dependent_root,
+            )
+        else:
+            # The character's own folder is the authoritative starting point.
+            # Delay settings access until after selection; the dialog can appear
+            # without waiting for unrelated settings or dependent-path lookups.
+            start_directory = str(Path(start_directory).expanduser())
+
+        dialog = CharacterImagePickerDialog(
+            self,
+            title=title,
+            start_directory=start_directory,
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+
+        selected_path = dialog.selected_path
+        if selected_path is None:
+            return None
+        selected_path = Path(selected_path)
+        if settings is None:
+            settings = application_settings()
+            dependent_root = get_dependent_path(settings)
+        remember_image_picker_directory(
+            settings,
+            selected_path,
+            dependent_root=dependent_root,
+        )
+        return selected_path
 
     def set_icon_file(self):
-        start_dir = self.get_start_directory()
-        filepath, _ = QFileDialog.getOpenFileName(
-            self, "Elegir Icono", start_dir,
-            "Imágenes (*.png *.jpg *.jpeg *.webp *.gif *.bmp);;Todos los archivos (*)"
+        selected_path = self._select_image_file(
+            "Elegir Icono",
+            start_directory=self.current_character_path,
         )
-        if filepath:
-            selected_path = Path(filepath).resolve()
-            relative_path = None
-            for char_path in (self.initial_character_path, Path(self.current_character_path)):
-                try:
-                    relative_path = selected_path.relative_to(char_path.resolve())
-                    break
-                except ValueError:
-                    continue
+        if selected_path is None:
+            return
 
-            if relative_path is not None:
-                self.txt_icon_path.setText(relative_path.as_posix())
-            else:
-                # Los recursos externos se guardan como rutas absolutas.
-                self.txt_icon_path.setText(str(selected_path))
+        relative_path = None
+        for char_path in (self.initial_character_path, Path(self.current_character_path)):
+            try:
+                relative_path = selected_path.relative_to(char_path.resolve())
+                break
+            except ValueError:
+                continue
+
+        if relative_path is not None:
+            self.txt_icon_path.setText(relative_path.as_posix())
+        else:
+            # Los recursos externos se guardan como rutas absolutas.
+            self.txt_icon_path.setText(str(selected_path))
 
     def _open_file_cross_platform(self, path):
         import sys
@@ -694,25 +740,25 @@ class CharacterEditDialog(QDialog):
             QMessageBox.warning(self, "Advertencia", f"El archivo no existe:\n{full_path}")
 
     def set_bg_file(self):
-        start_dir = self.get_start_directory()
-        filepath, _ = QFileDialog.getOpenFileName(
-            self, "Elegir Fondo", start_dir,
-            "Imágenes (*.png *.jpg *.jpeg *.webp *.gif *.bmp);;Todos los archivos (*)"
+        selected_path = self._select_image_file(
+            "Elegir Fondo",
+            start_directory=self.current_character_path,
         )
-        if filepath:
-            selected_path = Path(filepath).resolve()
-            relative_path = None
-            for char_path in (self.initial_character_path, Path(self.current_character_path)):
-                try:
-                    relative_path = selected_path.relative_to(char_path.resolve())
-                    break
-                except ValueError:
-                    continue
+        if selected_path is None:
+            return
 
-            if relative_path is not None:
-                self.txt_bg_path.setText(relative_path.as_posix())
-            else:
-                self.txt_bg_path.setText(str(selected_path))
+        relative_path = None
+        for char_path in (self.initial_character_path, Path(self.current_character_path)):
+            try:
+                relative_path = selected_path.relative_to(char_path.resolve())
+                break
+            except ValueError:
+                continue
+
+        if relative_path is not None:
+            self.txt_bg_path.setText(relative_path.as_posix())
+        else:
+            self.txt_bg_path.setText(str(selected_path))
 
     def open_bg_file(self):
         bg_path = self.txt_bg_path.text().strip()

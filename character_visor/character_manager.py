@@ -397,6 +397,110 @@ class CharacterManager:
                     f"después de crear credenciales: {error}"
                 )
 
+
+    def refresh_character_from_credential(
+        self,
+        credential_path: str | Path,
+        credential_payload: dict | None = None,
+    ) -> dict:
+        """Refresh one cached character without scanning the dependent drive."""
+        json_path = Path(credential_path).expanduser().resolve(strict=True)
+        folder = json_path.parent
+        album_dir = folder.parent
+        year_dir = album_dir.parent
+        if not year_dir.name.isdigit() or len(year_dir.name) != 4:
+            raise ValueError("La credencial no está dentro de una carpeta de año válida.")
+
+        year = int(year_dir.name)
+        prefix = f"{max(0, year - 2003):02d}"
+        if album_dir.name != f"{prefix}. album":
+            raise ValueError("La credencial no está dentro de la carpeta album del año.")
+        prefix_to_check = f"{prefix}. "
+        if not folder.name.startswith(prefix_to_check):
+            raise ValueError("La carpeta no cumple el prefijo de personaje esperado.")
+
+        folder_parts = folder.name[len(prefix_to_check):].split(";")
+        if len(folder_parts) != 5:
+            raise ValueError("La carpeta de personaje no contiene los cinco campos esperados.")
+
+        try:
+            position = int(folder_parts[0])
+            folder_alterego = folder_parts[1]
+            folder_name = folder_parts[2]
+            birthday = folder_parts[3]
+            age = int(folder_parts[4])
+            datetime.datetime.strptime(birthday, "%Y-%m-%d")
+        except (TypeError, ValueError) as error:
+            raise ValueError("Los metadatos de la carpeta de personaje no son válidos.") from error
+
+        if credential_payload is None:
+            credential_payload = json.loads(json_path.read_text(encoding="utf-8"))
+        if (
+            not isinstance(credential_payload, dict)
+            or not isinstance(credential_payload.get("character_data"), dict)
+        ):
+            raise ValueError("El JSON no contiene el objeto character_data esperado.")
+
+        refreshed = dict(credential_payload["character_data"])
+        refreshed["year"] = year
+        refreshed["position"] = position
+        refreshed["birthday"] = birthday
+        refreshed["age"] = age
+        refreshed["name"] = str(refreshed.get("name") or folder_name)
+        refreshed["alterego"] = str(refreshed.get("alterego") or folder_alterego)
+        refreshed["character_json_path"] = str(json_path)
+        refreshed.pop("character_path", None)
+        refreshed.setdefault("secondary_color", "")
+
+        year_key = str(year)
+        year_characters = list(self._cache.get(year_key, []))
+        normalized_path = os.path.normcase(os.path.abspath(str(json_path)))
+        match_index = None
+        for index, cached in enumerate(year_characters):
+            cached_path = str(cached.get("character_json_path") or "")
+            cached_key = (
+                os.path.normcase(os.path.abspath(cached_path))
+                if cached_path else ""
+            )
+            if cached_key == normalized_path:
+                match_index = index
+                break
+            same_identity = (
+                str(cached.get("name") or "").strip().casefold()
+                == str(refreshed.get("name") or "").strip().casefold()
+                and str(cached.get("alterego") or "").strip().casefold()
+                == str(refreshed.get("alterego") or "").strip().casefold()
+            )
+            if same_identity:
+                match_index = index
+                break
+
+        if match_index is not None:
+            previous = dict(year_characters[match_index])
+            previous.update(refreshed)
+            refreshed = previous
+            year_characters[match_index] = refreshed
+            year_characters.sort(
+                key=lambda item: (
+                    item.get("position", 0),
+                    str(item.get("name", "")).lower(),
+                )
+            )
+            self._cache[year_key] = year_characters[:6]
+            self.save_cache_file()
+        elif len(year_characters) < 6:
+            year_characters.append(refreshed)
+            year_characters.sort(
+                key=lambda item: (
+                    item.get("position", 0),
+                    str(item.get("name", "")).lower(),
+                )
+            )
+            self._cache[year_key] = year_characters[:6]
+            self.save_cache_file()
+
+        return refreshed
+
     def get_characters_for_year(self, year: int) -> list:
         """
         Retorna la lista de personajes (hasta 6) para un año determinado usando la caché.
