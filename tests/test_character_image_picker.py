@@ -244,8 +244,9 @@ def test_picker_keeps_event_loop_responsive_while_populating_large_grid(tmp_path
     try:
         dialog.show()
         loop.exec()
+        assert worker.wait(1000)
         assert not worker.isRunning()
-        assert dialog.image_list.count() == 60
+        assert dialog.image_list.count() == 68
         assert heartbeat["count"] >= 2
     finally:
         ticker.stop()
