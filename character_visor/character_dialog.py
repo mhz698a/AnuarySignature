@@ -443,9 +443,11 @@ class CharacterEditDialog(QDialog):
         start_directory: str | Path | None = None,
     ) -> Path | None:
         """Select an image through a thumbnail gallery without shell enumeration."""
-        settings = application_settings()
-        dependent_root = get_dependent_path(settings)
+        settings = None
+        dependent_root = None
         if start_directory is None:
+            settings = application_settings()
+            dependent_root = get_dependent_path(settings)
             start_directory = get_image_picker_start_directory(
                 settings,
                 pictures_directory=QStandardPaths.writableLocation(
@@ -455,7 +457,8 @@ class CharacterEditDialog(QDialog):
             )
         else:
             # The character's own folder is the authoritative starting point.
-            # Directory enumeration is performed by the gallery worker.
+            # Delay settings access until after selection; the dialog can appear
+            # without waiting for unrelated settings or dependent-path lookups.
             start_directory = str(Path(start_directory).expanduser())
 
         dialog = CharacterImagePickerDialog(
@@ -470,6 +473,9 @@ class CharacterEditDialog(QDialog):
         if selected_path is None:
             return None
         selected_path = Path(selected_path)
+        if settings is None:
+            settings = application_settings()
+            dependent_root = get_dependent_path(settings)
         remember_image_picker_directory(
             settings,
             selected_path,

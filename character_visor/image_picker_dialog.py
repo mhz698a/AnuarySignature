@@ -400,14 +400,8 @@ class CharacterImagePickerDialog(QDialog):
         )
         self._workers.add(worker)
         _ACTIVE_PICKER_WORKERS.add(worker)
-        worker.entries_ready.connect(
-            lambda current_generation, entries, current=worker:
-                self._on_entries_ready(current_generation, entries, current)
-        )
-        worker.thumbnails_ready.connect(
-            lambda current_generation, batch, current=worker:
-                self._on_thumbnails_ready(current_generation, batch, current)
-        )
+        worker.entries_ready.connect(self._on_entries_ready)
+        worker.thumbnails_ready.connect(self._on_thumbnails_ready)
         worker.scan_finished.connect(self._on_scan_finished)
         worker.finished.connect(self._worker_finished)
         worker.finished.connect(
@@ -425,8 +419,8 @@ class CharacterImagePickerDialog(QDialog):
         self,
         generation: int,
         entries,
-        worker: ImageThumbnailWorker,
     ) -> None:
+        worker = self.sender()
         if generation != self._generation:
             worker.cancel()
             return
@@ -445,8 +439,8 @@ class CharacterImagePickerDialog(QDialog):
         self,
         generation: int,
         batch,
-        worker: ImageThumbnailWorker,
     ) -> None:
+        worker = self.sender()
         if generation != self._generation:
             worker.cancel()
             return
@@ -499,6 +493,7 @@ class CharacterImagePickerDialog(QDialog):
                         continue
                     if image.isNull():
                         self._preview_images.pop(path_value, None)
+                        self._items_by_path.pop(path_value, None)
                         row = self.image_list.row(item)
                         if row >= 0:
                             self.image_list.takeItem(row)
