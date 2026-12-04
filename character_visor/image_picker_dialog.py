@@ -460,7 +460,7 @@ class CharacterImagePickerDialog(QDialog):
             self.status_label.setText(f"No se pudo leer la carpeta: {error}")
         elif count:
             self.status_label.setText(
-                f"{count} elementos visibles. Doble clic en una carpeta para entrar."
+                f"{count} elementos visibles. Doble clic en una imagen para elegir."
             )
         else:
             self.status_label.setText("No hay imágenes compatibles en esta carpeta.")
