@@ -11,6 +11,7 @@ from character_visor.image_picker_dialog import (
     _compare_picker_entries,
 )
 from functools import cmp_to_key
+from PyQt6 import QtCore, QtWidgets
 from PyQt6.QtGui import QImage, QColor
 
 
@@ -173,10 +174,9 @@ def test_visual_picker_orders_folders_and_files_like_windows_explorer():
 
 
 
-def test_picker_emits_grid_placeholders_before_progressive_thumbnails(tmp_path):
+def test_picker_emits_ordered_entries_before_batched_thumbnails(tmp_path):
     (tmp_path / "Carpeta 10").mkdir()
     (tmp_path / "Carpeta 2").mkdir()
-
     for name in ("Imagen 10.png", "Imagen 2.png"):
         image = QImage(24, 18, QImage.Format.Format_ARGB32)
         image.fill(QColor("red"))
@@ -184,48 +184,72 @@ def test_picker_emits_grid_placeholders_before_progressive_thumbnails(tmp_path):
 
     worker = ImageThumbnailWorker(tmp_path, generation=7)
     events = []
-    progress = []
-    worker.scan_progress.connect(
-        lambda generation, completed, total: progress.append(
-            (generation, completed, total)
+    worker.entries_ready.connect(
+        lambda generation, entries: events.append(
+            ("entries", generation, [(Path(path).name, is_dir) for path, is_dir in entries])
         )
     )
-    worker.item_found.connect(
-        lambda generation, path, is_directory: events.append(
-            ("item", generation, Path(path).name, is_directory)
-        )
-    )
-    worker.thumbnail_found.connect(
-        lambda generation, path, image: events.append(
-            ("thumbnail", generation, Path(path).name, not image.isNull())
-        )
-    )
-    worker.item_removed.connect(
-        lambda generation, path: events.append(
-            ("removed", generation, Path(path).name)
+    worker.thumbnails_ready.connect(
+        lambda generation, batch: events.append(
+            ("thumbnails", generation, [(Path(path).name, not image.isNull()) for path, image in batch])
         )
     )
     worker.run()
 
-    item_events = [event for event in events if event[0] == "item"]
-    thumbnail_events = [event for event in events if event[0] == "thumbnail"]
-    assert [event[2] for event in item_events] == [
-        "Carpeta 2",
-        "Carpeta 10",
-        "Imagen 2.png",
-        "Imagen 10.png",
-    ]
-    assert all(event[1] == 7 for event in item_events + thumbnail_events)
-    assert events[:len(item_events)] == item_events
-    assert [event[2] for event in thumbnail_events] == [
-        "Imagen 2.png",
-        "Imagen 10.png",
-    ]
-    assert all(event[3] for event in thumbnail_events)
-    assert progress == [
-        (7, 0, 4),
-        (7, 1, 4),
-        (7, 2, 4),
-        (7, 3, 4),
-        (7, 4, 4),
-    ]
+    assert events[0] == (
+        "entries",
+        7,
+        [
+            ("Carpeta 2", True),
+            ("Carpeta 10", True),
+            ("Imagen 2.png", False),
+            ("Imagen 10.png", False),
+        ],
+    )
+    assert events[1] == (
+        "thumbnails",
+        7,
+        [("Imagen 2.png", True), ("Imagen 10.png", True)],
+    )
+
+
+def test_picker_reports_unreadable_images_as_empty_thumbnail_results(tmp_path):
+    broken = tmp_path / "broken.png"
+    broken.write_text("not an image", encoding="utf-8")
+    worker = ImageThumbnailWorker(tmp_path, generation=4)
+    batches = []
+    worker.thumbnails_ready.connect(lambda generation, batch: batches.append(batch))
+    worker.run()
+    assert len(batches) == 1
+    assert batches[0][0][0] == str(broken)
+    assert batches[0][0][1].isNull()
+
+
+def test_picker_keeps_event_loop_responsive_while_populating_large_grid(tmp_path):
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    for index in range(60):
+        (tmp_path / f"Carpeta {index + 1}").mkdir()
+    dialog = CharacterImagePickerDialog(start_directory=tmp_path)
+    worker = next(iter(dialog._workers))
+    loop = QtCore.QEventLoop()
+    heartbeat = {"count": 0}
+    ticker = QtCore.QTimer()
+    ticker.setInterval(1)
+    ticker.timeout.connect(
+        lambda: heartbeat.__setitem__("count", heartbeat["count"] + 1)
+    )
+    ticker.start()
+    worker.scan_finished.connect(loop.quit)
+    QtCore.QTimer.singleShot(5000, loop.quit)
+    try:
+        dialog.show()
+        loop.exec()
+        assert not worker.isRunning()
+        assert dialog.image_list.count() == 60
+        assert heartbeat["count"] >= 2
+    finally:
+        ticker.stop()
+        dialog.reject()
+        for current in tuple(dialog._workers):
+            current.wait(3000)
+        app.processEvents()

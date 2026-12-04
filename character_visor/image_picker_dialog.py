@@ -6,10 +6,11 @@ import os
 import re
 import stat
 import threading
+from collections import deque
 from functools import cmp_to_key
 from pathlib import Path
 
-from PyQt6.QtCore import QSize, Qt, QThread, pyqtSignal
+from PyQt6.QtCore import QSize, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QIcon, QImage, QImageReader, QPixmap
 from PyQt6.QtWidgets import (
     QDialog,
@@ -109,21 +110,46 @@ def _read_preview(path: Path, limit: int = 512) -> QImage:
 
 
 class ImageThumbnailWorker(QThread):
-    # Item placeholders are emitted in final Explorer order before thumbnails.
-    item_found = pyqtSignal(int, str, bool)
-    thumbnail_found = pyqtSignal(int, str, object)
-    item_removed = pyqtSignal(int, str)
-    scan_progress = pyqtSignal(int, int, int)
+    # Entries are installed in the final Explorer order before decoding begins.
+    entries_ready = pyqtSignal(int, object)
+    thumbnails_ready = pyqtSignal(int, object)
     scan_finished = pyqtSignal(int, int, str)
 
-    def __init__(self, directory: Path, generation: int):
+    THUMBNAIL_BATCH_SIZE = 4
+
+    def __init__(
+        self,
+        directory: Path,
+        generation: int,
+        wait_for_ui: bool = False,
+    ):
         super().__init__()
         self.directory = Path(directory)
         self.generation = int(generation)
         self._cancel = threading.Event()
+        self._wait_for_ui = bool(wait_for_ui)
+        self._entries_ack = threading.Event()
+        self._thumbnails_ack = threading.Event()
 
     def cancel(self) -> None:
         self._cancel.set()
+        self._entries_ack.set()
+        self._thumbnails_ack.set()
+
+    def resume_entries(self) -> None:
+        self._entries_ack.set()
+
+    def resume_thumbnails(self) -> None:
+        self._thumbnails_ack.set()
+
+    def _wait_for_ui_ack(self, event: threading.Event) -> bool:
+        if not self._wait_for_ui:
+            return not self._cancel.is_set()
+        while not self._cancel.is_set():
+            if event.wait(0.05):
+                event.clear()
+                return not self._cancel.is_set()
+        return False
 
     def run(self) -> None:
         count = 0
@@ -150,59 +176,50 @@ class ImageThumbnailWorker(QThread):
                     is_regular_file
                     and path.suffix.lower() in IMAGE_EXTENSIONS
                 ):
-                    entries.append(
-                        (not is_directory, path.name.casefold(), path, is_directory)
-                    )
+                    entries.append((not is_directory, path.name, path, is_directory))
 
-            # Match Explorer's visual progression: first publish every name
-            # and its stable grid position in final order, then decode image
-            # previews independently. A slow thumbnail can never move later
-            # entries ahead of an earlier name.
             entries.sort(key=cmp_to_key(_compare_picker_entries))
-            total = len(entries)
-            completed = 0
-            self.scan_progress.emit(self.generation, completed, total)
-            image_entries = []
-            for _file_sort, _name_sort, path, is_directory in entries:
-                if self._cancel.is_set():
-                    return
-                self.item_found.emit(
-                    self.generation, str(path), bool(is_directory)
-                )
-                if is_directory:
-                    count += 1
-                    completed += 1
-                    self.scan_progress.emit(
-                        self.generation, completed, total
-                    )
-                else:
-                    image_entries.append(path)
+            visible_entries = [
+                (str(path), bool(is_directory))
+                for _file_sort, _name_sort, path, is_directory in entries
+            ]
+            count = sum(1 for _path, is_directory in visible_entries if is_directory)
 
-            # Thumbnail decoding starts only after the ordered placeholders
-            # have all reached the GUI. The GUI updates the existing item.
-            for path in image_entries:
+            # The GUI builds the grid in bounded batches before image decoding.
+            self.entries_ready.emit(self.generation, visible_entries)
+            if not self._wait_for_ui_ack(self._entries_ack):
+                return
+
+            image_paths = [
+                Path(path_value)
+                for path_value, is_directory in visible_entries
+                if not is_directory
+            ]
+            thumbnail_batch = []
+            for index, path in enumerate(image_paths):
                 if self._cancel.is_set():
                     return
                 try:
                     image = _read_preview(path)
                 except OSError:
                     image = QImage()
-                if image.isNull():
-                    self.item_removed.emit(self.generation, str(path))
-                else:
-                    self.thumbnail_found.emit(
-                        self.generation, str(path), image
-                    )
+                thumbnail_batch.append((str(path), image))
+                if not image.isNull():
                     count += 1
-                completed += 1
-                self.scan_progress.emit(
-                    self.generation, completed, total
-                )
+
+                if (
+                    len(thumbnail_batch) >= self.THUMBNAIL_BATCH_SIZE
+                    or index == len(image_paths) - 1
+                ):
+                    self.thumbnails_ready.emit(self.generation, thumbnail_batch)
+                    if not self._wait_for_ui_ack(self._thumbnails_ack):
+                        return
+                    thumbnail_batch = []
         except OSError as error:
             error_message = str(error)
+
         if not self._cancel.is_set():
             self.scan_finished.emit(self.generation, count, error_message)
-
 
 class CharacterImagePickerDialog(QDialog):
     """Browse images as thumbnails, with a larger preview before selection."""
@@ -223,6 +240,15 @@ class CharacterImagePickerDialog(QDialog):
         self._preview_images: dict[str, QImage] = {}
         self._items_by_path: dict[str, QListWidgetItem] = {}
         self._directory_icons: dict[str, QIcon] = {}
+        self._pending_entries = deque()
+        self._pending_thumbnails = deque()
+        self._pending_entry_worker = None
+        self._pending_thumbnail_worker = None
+        self._progress_completed = 0
+        self._progress_total = 0
+        self._ui_batch_timer = QTimer(self)
+        self._ui_batch_timer.setInterval(8)
+        self._ui_batch_timer.timeout.connect(self._process_pending_ui_updates)
 
         self.setStyleSheet(f"""
             QDialog, QWidget {{
@@ -351,6 +377,13 @@ class CharacterImagePickerDialog(QDialog):
 
         self.current_directory = target
         self.path_edit.setText(str(target))
+        self._ui_batch_timer.stop()
+        self._pending_entries.clear()
+        self._pending_thumbnails.clear()
+        self._pending_entry_worker = None
+        self._pending_thumbnail_worker = None
+        self._progress_completed = 0
+        self._progress_total = 0
         self.image_list.clear()
         self._preview_images.clear()
         self._items_by_path.clear()
@@ -362,13 +395,19 @@ class CharacterImagePickerDialog(QDialog):
         self.status_label.setText("Leyendo únicamente esta carpeta…")
         self.up_button.setEnabled(target.parent != target)
 
-        worker = ImageThumbnailWorker(target, generation)
+        worker = ImageThumbnailWorker(
+            target, generation, wait_for_ui=True
+        )
         self._workers.add(worker)
         _ACTIVE_PICKER_WORKERS.add(worker)
-        worker.item_found.connect(self._on_item_found)
-        worker.thumbnail_found.connect(self._on_thumbnail_found)
-        worker.item_removed.connect(self._on_item_removed)
-        worker.scan_progress.connect(self._on_scan_progress)
+        worker.entries_ready.connect(
+            lambda current_generation, entries, current=worker:
+                self._on_entries_ready(current_generation, entries, current)
+        )
+        worker.thumbnails_ready.connect(
+            lambda current_generation, batch, current=worker:
+                self._on_thumbnails_ready(current_generation, batch, current)
+        )
         worker.scan_finished.connect(self._on_scan_finished)
         worker.finished.connect(self._worker_finished)
         worker.finished.connect(
@@ -382,75 +421,115 @@ class CharacterImagePickerDialog(QDialog):
         if worker is not None:
             self._workers.discard(worker)
 
-    def _on_item_found(
+    def _on_entries_ready(
         self,
         generation: int,
-        path_value: str,
-        is_directory: bool,
+        entries,
+        worker: ImageThumbnailWorker,
     ) -> None:
         if generation != self._generation:
+            worker.cancel()
             return
-        path = Path(path_value)
-        item = QListWidgetItem(path.name)
-        item.setData(Qt.ItemDataRole.UserRole, path_value)
-        item.setData(Qt.ItemDataRole.UserRole + 1, bool(is_directory))
-        if is_directory:
-            icon = self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
-            item.setIcon(icon)
-            item.setToolTip("Abrir carpeta")
+        self._progress_total = len(entries)
+        self._progress_completed = 0
+        self._pending_entries.extend(entries)
+        self._pending_entry_worker = worker
+        self._update_loading_progress()
+        if self._pending_entries:
+            self._ui_batch_timer.start()
         else:
-            # A neutral file icon keeps the cell visible while the real
-            # thumbnail is still being decoded in the worker thread.
-            icon = self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon)
-            item.setIcon(icon)
-            item.setToolTip(path.name)
-        self._items_by_path[path_value] = item
-        self.image_list.addItem(item)
+            self._pending_entry_worker = None
+            worker.resume_entries()
 
-    def _on_thumbnail_found(
+    def _on_thumbnails_ready(
         self,
         generation: int,
-        path_value: str,
-        image: QImage,
-    ) -> None:
-        if generation != self._generation or image.isNull():
-            return
-        item = self._items_by_path.get(path_value)
-        if item is None:
-            return
-
-        preview = QImage(image)
-        self._preview_images[path_value] = preview
-        thumb = preview.scaled(
-            QSize(92, 92),
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
-        item.setIcon(QIcon(QPixmap.fromImage(thumb)))
-        if self.image_list.currentItem() is item:
-            self._selection_changed(item, None)
-
-    def _on_item_removed(self, generation: int, path_value: str) -> None:
-        if generation != self._generation:
-            return
-        item = self._items_by_path.pop(path_value, None)
-        if item is None:
-            return
-        self._preview_images.pop(path_value, None)
-        row = self.image_list.row(item)
-        if row >= 0:
-            self.image_list.takeItem(row)
-
-    def _on_scan_progress(
-        self,
-        generation: int,
-        completed: int,
-        total: int,
+        batch,
+        worker: ImageThumbnailWorker,
     ) -> None:
         if generation != self._generation:
+            worker.cancel()
             return
+        self._pending_thumbnails.extend(batch)
+        self._pending_thumbnail_worker = worker
+        if self._pending_thumbnails:
+            self._ui_batch_timer.start()
+        else:
+            self._pending_thumbnail_worker = None
+            worker.resume_thumbnails()
+
+    def _process_pending_ui_updates(self) -> None:
+        # Bound work per event-loop turn so large character folders remain responsive.
+        if self._pending_entries:
+            self.image_list.setUpdatesEnabled(False)
+            try:
+                for _ in range(min(24, len(self._pending_entries))):
+                    path_value, is_directory = self._pending_entries.popleft()
+                    path = Path(path_value)
+                    item = QListWidgetItem(path.name)
+                    item.setData(Qt.ItemDataRole.UserRole, path_value)
+                    item.setData(Qt.ItemDataRole.UserRole + 1, bool(is_directory))
+                    if is_directory:
+                        icon = self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
+                        item.setIcon(icon)
+                        item.setToolTip("Abrir carpeta")
+                        self._progress_completed += 1
+                    else:
+                        icon = self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon)
+                        item.setIcon(icon)
+                        item.setToolTip(path.name)
+                    self._items_by_path[path_value] = item
+                    self.image_list.addItem(item)
+            finally:
+                self.image_list.setUpdatesEnabled(True)
+
+            self._update_loading_progress()
+            if not self._pending_entries and self._pending_entry_worker is not None:
+                worker = self._pending_entry_worker
+                self._pending_entry_worker = None
+                worker.resume_entries()
+
+        if self._pending_thumbnails:
+            self.image_list.setUpdatesEnabled(False)
+            try:
+                for _ in range(min(4, len(self._pending_thumbnails))):
+                    path_value, image = self._pending_thumbnails.popleft()
+                    item = self._items_by_path.get(path_value)
+                    if item is None:
+                        continue
+                    if image.isNull():
+                        self._preview_images.pop(path_value, None)
+                        row = self.image_list.row(item)
+                        if row >= 0:
+                            self.image_list.takeItem(row)
+                    else:
+                        preview = QImage(image)
+                        self._preview_images[path_value] = preview
+                        thumb = preview.scaled(
+                            QSize(92, 92),
+                            Qt.AspectRatioMode.KeepAspectRatio,
+                            Qt.TransformationMode.SmoothTransformation,
+                        )
+                        item.setIcon(QIcon(QPixmap.fromImage(thumb)))
+                        if self.image_list.currentItem() is item:
+                            self._selection_changed(item, None)
+                    self._progress_completed += 1
+            finally:
+                self.image_list.setUpdatesEnabled(True)
+
+            self._update_loading_progress()
+            if not self._pending_thumbnails and self._pending_thumbnail_worker is not None:
+                worker = self._pending_thumbnail_worker
+                self._pending_thumbnail_worker = None
+                worker.resume_thumbnails()
+
+        if not self._pending_entries and not self._pending_thumbnails:
+            self._ui_batch_timer.stop()
+
+    def _update_loading_progress(self) -> None:
         self.status_label.setText(
-            f"[{completed}/{total}] Leyendo únicamente esta carpeta…"
+            f"[{self._progress_completed}/{self._progress_total}] "
+            "Leyendo únicamente esta carpeta…"
         )
 
     def _on_scan_finished(self, generation: int, count: int, error: str) -> None:
@@ -535,11 +614,13 @@ class CharacterImagePickerDialog(QDialog):
                 self.load_directory(folders[0])
 
     def done(self, result: int) -> None:
+        self._ui_batch_timer.stop()
         for worker in tuple(self._workers):
             worker.cancel()
         super().done(result)
 
     def closeEvent(self, event) -> None:
+        self._ui_batch_timer.stop()
         for worker in tuple(self._workers):
             worker.cancel()
         super().closeEvent(event)

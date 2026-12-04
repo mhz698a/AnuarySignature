@@ -48,3 +48,5 @@ En Windows se utiliza StrCmpLogicalW de Shlwapi; en otros entornos se aplica una
 ## Progreso de carga
 
 Mientras se prepara la cuadrícula, el estado del selector muestra el avance en formato `[cargados/total] Leyendo únicamente esta carpeta…`. Las carpetas cuentan al insertarse y las imágenes cuando termina su miniatura (o se descartan si no pueden leerse). Al finalizar, el estado vuelve al conteo de elementos visibles que ya mostraba la galería.
+
+Para evitar bloqueos con carpetas grandes, la enumeración y la decodificación permanecen en workers. La cuadrícula se construye en lotes de hasta 24 elementos por ciclo del event loop y las miniaturas se aplican en lotes de hasta 4. El worker espera a que la interfaz procese cada lote antes de enviar más imágenes; esto limita la cola pendiente y permite que el event loop atienda repintado e interacción durante toda la carga.
