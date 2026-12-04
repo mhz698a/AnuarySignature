@@ -457,7 +457,7 @@ class VasculumApp(QMainWindow):
             lambda *_: self.generate_dependent_directory_report()
         )
         self.character_backup_action = tools_menu.addAction(
-            "Respaldar credenciales de personajes en Structure"
+            "Respaldar credenciales e iconos de personajes en Structure"
         )
         self.character_backup_action.triggered.connect(
             lambda *_: self.open_character_credential_backup()

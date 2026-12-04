@@ -205,7 +205,7 @@ class CharacterCredentialBackupDialog(QDialog):
         self.backup_result = None
         self.completed_successfully = False
 
-        self.setWindowTitle("Respaldar credenciales de personajes")
+        self.setWindowTitle("Respaldar credenciales e iconos de personajes")
         self.setModal(True)
         self.setMinimumWidth(620)
         self.setWindowFlags(
