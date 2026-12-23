@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from engines.domain_infrastructure import (
+    ensure_domain_property_default,
     read_domain_property,
     update_domain_property,
 )
@@ -42,6 +43,21 @@ class DomainInfrastructurePropertyTests(unittest.TestCase):
     def _read_data(self):
         with self.infrastructure_path.open("r", encoding="utf-8") as file:
             return json.load(file)
+
+    def test_adds_missing_interdomain_without_overwriting_existing_values(self):
+        self.data[0]["domains"][0]["interdomain"] = "próthesis_paragénesis"
+
+        result = ensure_domain_property_default(self.data, "interdomain")
+
+        self.assertIs(result, self.data)
+        self.assertEqual(
+            self.data[0]["domains"][0]["interdomain"],
+            "próthesis_paragénesis",
+        )
+        self.assertEqual(
+            self.data[0]["domains"][1]["interdomain"],
+            "",
+        )
 
     def test_reads_norm_baas_for_domain_id_zero(self):
         value = read_domain_property(
