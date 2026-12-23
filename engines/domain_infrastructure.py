@@ -26,6 +26,30 @@ def _load_infrastructure(infrastructure_path: str | Path | None):
     return path, data
 
 
+def ensure_domain_property_default(
+    data: list[Any],
+    property_name: str,
+    default_value: Any = "",
+) -> list[Any]:
+    """Add a missing property to every domain without changing existing values."""
+    if not isinstance(data, list):
+        return data
+
+    for superdomain in data:
+        if not isinstance(superdomain, dict):
+            continue
+
+        domains = superdomain.get("domains", [])
+        if not isinstance(domains, list):
+            continue
+
+        for domain in domains:
+            if isinstance(domain, dict):
+                domain.setdefault(property_name, default_value)
+
+    return data
+
+
 def _find_domain(
     data: list[Any],
     domain_id: int | None,
