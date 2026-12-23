@@ -7,6 +7,14 @@ from pathlib import Path
 from typing import Any
 
 
+DOMAIN_CLASSIFICATION_PROPERTIES = (
+    "role",
+    "interdomain",
+    "hyperdomian",
+    "holodomain",
+)
+
+
 def _load_infrastructure(infrastructure_path: str | Path | None):
     if not infrastructure_path:
         raise ValueError("No se proporcionó la ruta del archivo de infraestructura.")
@@ -29,7 +37,7 @@ def _load_infrastructure(infrastructure_path: str | Path | None):
 def ensure_domain_property_default(
     data: list[Any],
     property_name: str,
-    default_value: Any = "",
+    default_value: Any = None,
 ) -> list[Any]:
     """Add a missing property to every domain without changing existing values."""
     if not isinstance(data, list):
@@ -83,6 +91,18 @@ def _find_domain(
     raise ValueError(f"No se encontró el dominio {identity} en infrastructure.json.")
 
 
+def read_domain_value(
+    infrastructure_path: str | Path | None,
+    domain_id: int | None,
+    current_name: str,
+    property_name: str,
+) -> Any:
+    """Read a domain property without collapsing JSON null into an empty string."""
+    _, data = _load_infrastructure(infrastructure_path)
+    domain = _find_domain(data, domain_id, current_name)
+    return domain.get(property_name)
+
+
 def read_domain_property(
     infrastructure_path: str | Path | None,
     domain_id: int | None,
@@ -90,9 +110,12 @@ def read_domain_property(
     property_name: str,
 ) -> str:
     """Read a domain property, returning an empty string when it is absent."""
-    _, data = _load_infrastructure(infrastructure_path)
-    domain = _find_domain(data, domain_id, current_name)
-    value = domain.get(property_name, "")
+    value = read_domain_value(
+        infrastructure_path,
+        domain_id,
+        current_name,
+        property_name,
+    )
     return "" if value is None else str(value)
 
 
