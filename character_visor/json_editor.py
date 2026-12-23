@@ -392,6 +392,8 @@ class JSONTreeWidget(QtWidgets.QTreeWidget):
 
 
 class JSONEditorPanel(QtWidgets.QWidget):
+    update_requested = QtCore.pyqtSignal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setStyleSheet(f"background-color: #252526; color: {Theme.TEXT_WHITE};")
@@ -424,3 +426,27 @@ class JSONEditorPanel(QtWidgets.QWidget):
         """)
         self.error_label.setVisible(False)
         layout.addWidget(self.error_label)
+
+        update_row = QtWidgets.QHBoxLayout()
+        update_row.addStretch(1)
+        self.update_button = QtWidgets.QPushButton("Actualizar", self)
+        self.update_button.setToolTip(
+            "Guardar la infraestructura visible y actualizar el diagrama."
+        )
+        self.update_button.setStyleSheet("""
+            QPushButton {
+                background-color: #2d2d2d;
+                border: 1px solid #555555;
+                border-radius: 4px;
+                padding: 6px 14px;
+                color: #ffffff;
+                font-weight: bold;
+            }
+            QPushButton:hover {
+                background-color: #3e3e42;
+                border-color: #85c1e9;
+            }
+        """)
+        self.update_button.clicked.connect(self.update_requested.emit)
+        update_row.addWidget(self.update_button)
+        layout.addLayout(update_row)

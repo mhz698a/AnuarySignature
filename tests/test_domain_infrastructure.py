@@ -4,7 +4,10 @@ import unittest
 from pathlib import Path
 
 from engines.domain_infrastructure import (
+    DOMAIN_CLASSIFICATION_PROPERTIES,
+    ensure_domain_property_default,
     read_domain_property,
+    read_domain_value,
     update_domain_property,
 )
 
@@ -42,6 +45,56 @@ class DomainInfrastructurePropertyTests(unittest.TestCase):
     def _read_data(self):
         with self.infrastructure_path.open("r", encoding="utf-8") as file:
             return json.load(file)
+
+    def test_adds_missing_classification_fields_as_null_without_overwriting(self):
+        first_domain = self.data[0]["domains"][0]
+        first_domain.update({
+            "role": "protodominio",
+            "interdomain": "próthesis_paragénesis",
+            "hyperdomian": None,
+        })
+
+        for property_name in DOMAIN_CLASSIFICATION_PROPERTIES:
+            ensure_domain_property_default(
+                self.data,
+                property_name,
+                None,
+            )
+
+        self.assertEqual(first_domain["role"], "protodominio")
+        self.assertEqual(
+            first_domain["interdomain"],
+            "próthesis_paragénesis",
+        )
+        self.assertIsNone(first_domain["hyperdomian"])
+        self.assertIsNone(first_domain["holodomain"])
+
+        second_domain = self.data[0]["domains"][1]
+        for property_name in DOMAIN_CLASSIFICATION_PROPERTIES:
+            self.assertIn(property_name, second_domain)
+            self.assertIsNone(second_domain[property_name])
+
+    def test_read_domain_value_preserves_json_null(self):
+        self.data[0]["domains"][0]["interdomain"] = None
+        self._write_data()
+
+        self.assertIsNone(
+            read_domain_value(
+                self.infrastructure_path,
+                0,
+                "first_domain",
+                "interdomain",
+            )
+        )
+        self.assertEqual(
+            read_domain_property(
+                self.infrastructure_path,
+                0,
+                "first_domain",
+                "interdomain",
+            ),
+            "",
+        )
 
     def test_reads_norm_baas_for_domain_id_zero(self):
         value = read_domain_property(
