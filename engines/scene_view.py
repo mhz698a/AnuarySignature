@@ -23,7 +23,10 @@ from engines.crayonshell_integration import (
     publish_infrastructure_to_crayonshell,
     publish_verbose_resolutions_to_crayonshell,
 )
-from engines.domain_infrastructure import ensure_domain_property_default
+from engines.domain_infrastructure import (
+    DOMAIN_CLASSIFICATION_PROPERTIES,
+    ensure_domain_property_default,
+)
 from engines.render_engine import RenderEngine
 from character_visor.json_editor import JSONEditorPanel
 from character_visor.character_manager import CharacterManager
@@ -327,6 +330,7 @@ class VasculumApp(QMainWindow):
 
         # Conectar cambios del tree view para el guardado automático y renderizado
         self.json_panel.tree.json_changed.connect(self.on_json_data_changed)
+        self.json_panel.update_requested.connect(self.on_json_data_changed)
 
         # 6. Configurar atajos de teclado para Zoom (Paso 2)
         self.setup_shortcuts()
@@ -1200,9 +1204,15 @@ class VasculumApp(QMainWindow):
         try:
             with open(self.json_path, 'r', encoding='utf-8') as f:
                 data = json.load(f)
-            # Keep interdomain visible in the generic editor even on older
-            # Structure checkouts; setdefault preserves every assigned value.
-            data = ensure_domain_property_default(data, "interdomain")
+            # The editor is schema-flexible and renders every key from the
+            # infrastructure document. Ensure the four classification keys are
+            # present on older local copies, using null as the locked state.
+            for property_name in DOMAIN_CLASSIFICATION_PROPERTIES:
+                data = ensure_domain_property_default(
+                    data,
+                    property_name,
+                    None,
+                )
             self.json_panel.tree.load_json(data)
         except Exception as e:
             self.show_error(f"Error cargando JSON inicial:\n{str(e)}")
