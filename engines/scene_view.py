@@ -21,6 +21,7 @@ from engines.structure_paths import get_structure_dir
 from engines.crayonshell_integration import (
     CRAYONSHELL_ROOT_PATH_KEY,
     publish_infrastructure_to_crayonshell,
+    publish_verbose_resolutions_to_crayonshell,
 )
 from engines.render_engine import RenderEngine
 from character_visor.json_editor import JSONEditorPanel
@@ -416,14 +417,24 @@ class VasculumApp(QMainWindow):
         self.update_crayonshell_infrastructure_action.triggered.connect(
             lambda *_: self.update_crayonshell_infrastructure()
         )
+        self.update_crayonshell_verbose_resolutions_action = settings_menu.addAction(
+            "Actualizar resoluciones verbosas para CrayonShell"
+        )
+        self.update_crayonshell_verbose_resolutions_action.triggered.connect(
+            lambda *_: self.update_crayonshell_verbose_resolutions()
+        )
         self.assign_crayonshell_path_action = settings_menu.addAction(
             "Asignar ruta de CrayonShell"
         )
         self.assign_crayonshell_path_action.triggered.connect(
             lambda *_: self.assign_crayonshell_path()
         )
+        crayonshell_path_configured = bool(self._get_crayonshell_root_path())
         self.update_crayonshell_infrastructure_action.setEnabled(
-            bool(self._get_crayonshell_root_path())
+            crayonshell_path_configured
+        )
+        self.update_crayonshell_verbose_resolutions_action.setEnabled(
+            crayonshell_path_configured
         )
         settings_menu.addSeparator()
 
@@ -599,6 +610,7 @@ class VasculumApp(QMainWindow):
 
         self.settings.setValue(CRAYONSHELL_ROOT_PATH_KEY, str(path))
         self.update_crayonshell_infrastructure_action.setEnabled(True)
+        self.update_crayonshell_verbose_resolutions_action.setEnabled(True)
         QMessageBox.information(
             self,
             "Ruta de CrayonShell guardada",
@@ -632,6 +644,43 @@ class VasculumApp(QMainWindow):
             self,
             "Infraestructura de CrayonShell actualizada",
             f"Se copió la infraestructura actual a:\n{destination}",
+        )
+
+
+    def update_crayonshell_verbose_resolutions(self):
+        """Publish both verbose-resolution JSON maps to the local CrayonShell profile."""
+        root = self._get_crayonshell_root_path()
+        if root is None or not root.is_dir():
+            self.update_crayonshell_verbose_resolutions_action.setEnabled(False)
+            QMessageBox.warning(
+                self,
+                "Actualizar resoluciones verbosas para CrayonShell",
+                "Primero asigna la carpeta CrayonShell desde Ajustes > Asignar ruta de CrayonShell.",
+            )
+            return
+
+        structure_dir = get_structure_dir()
+        architecture_path = structure_dir / "verbose_architecture.json"
+        business_path = structure_dir / "verbose_business.json"
+        try:
+            destinations = publish_verbose_resolutions_to_crayonshell(
+                architecture_path,
+                business_path,
+                root,
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Actualizar resoluciones verbosas para CrayonShell",
+                f"No se pudieron exportar los JSON de resoluciones verbosas:\\n{error}",
+            )
+            return
+
+        QMessageBox.information(
+            self,
+            "Resoluciones verbosas exportadas",
+            "Se exportaron Architecture y Business a:\\n"
+            + "\\n".join(str(destination) for destination in destinations),
         )
 
     def configure_dependent_path(self):
