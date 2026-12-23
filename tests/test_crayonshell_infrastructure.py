@@ -6,6 +6,7 @@ import pytest
 from engines.crayonshell_integration import (
     CRAYONSHELL_ROOT_PATH_KEY,
     publish_infrastructure_to_crayonshell,
+    publish_verbose_resolutions_to_crayonshell,
 )
 
 
