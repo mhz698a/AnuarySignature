@@ -23,6 +23,7 @@ from engines.crayonshell_integration import (
     publish_infrastructure_to_crayonshell,
     publish_verbose_resolutions_to_crayonshell,
 )
+from engines.domain_infrastructure import ensure_domain_property_default
 from engines.render_engine import RenderEngine
 from character_visor.json_editor import JSONEditorPanel
 from character_visor.character_manager import CharacterManager
@@ -1199,6 +1200,9 @@ class VasculumApp(QMainWindow):
         try:
             with open(self.json_path, 'r', encoding='utf-8') as f:
                 data = json.load(f)
+            # Keep interdomain visible in the generic editor even on older
+            # Structure checkouts; setdefault preserves every assigned value.
+            data = ensure_domain_property_default(data, "interdomain")
             self.json_panel.tree.load_json(data)
         except Exception as e:
             self.show_error(f"Error cargando JSON inicial:\n{str(e)}")
