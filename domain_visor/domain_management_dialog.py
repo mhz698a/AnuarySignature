@@ -32,6 +32,7 @@ class DomainManagementDialog(QDialog):
     """Manage a domain's metadata and its _ndomain Knowledge references."""
 
     DOMAIN_PROPERTIES = ("g-OS", "g-COM", "g-CTY", "g-MOD")
+    DOMAIN_READ_ONLY_PROPERTIES = ("role", "interdomain")
 
     PROPERTY_PLACEHOLDERS = {
         "g-OS": "Norma BaaS del dominio",
@@ -60,12 +61,16 @@ class DomainManagementDialog(QDialog):
         self.saved = False
         self.domain_properties = {}
         self.property_inputs = {}
+        self.domain_property_views = {}
         self.property_save_buttons = {}
         self._property_save_pulse_timers = {}
         self._property_save_end_timers = {}
         self._property_save_feedback_active = {}
 
-        for property_name in self.DOMAIN_PROPERTIES:
+        for property_name in (
+            *self.DOMAIN_PROPERTIES,
+            *self.DOMAIN_READ_ONLY_PROPERTIES,
+        ):
             try:
                 value = read_domain_property(
                     self.infrastructure_path,
@@ -191,6 +196,18 @@ class DomainManagementDialog(QDialog):
             metadata_layout.addLayout(
                 self._create_property_row(property_name)
             )
+
+        metadata_layout.addSpacing(6)
+        classification_label = QLabel(
+            "Clasificación estructural",
+            self.metadata_group,
+        )
+        metadata_layout.addWidget(classification_label)
+        for property_name in self.DOMAIN_READ_ONLY_PROPERTIES:
+            metadata_layout.addLayout(
+                self._create_read_only_property_row(property_name)
+            )
+
         metadata_layout.addStretch(1)
         content_row.addWidget(self.metadata_group, 0)
 
@@ -258,6 +275,29 @@ class DomainManagementDialog(QDialog):
         self._property_save_end_timers[property_name] = end_timer
         self._property_save_feedback_active[property_name] = False
 
+        return row
+
+    def _create_read_only_property_row(self, property_name: str):
+        row = QHBoxLayout()
+        row.setSpacing(6)
+
+        label = QLabel(f"{property_name}:")
+        label.setFixedWidth(75)
+        row.addWidget(label)
+
+        value_input = QLineEdit(
+            self.domain_properties[property_name],
+            self.metadata_group,
+        )
+        value_input.setReadOnly(True)
+        value_input.setPlaceholderText("Sin definir")
+        value_input.setMinimumWidth(100)
+        value_input.setToolTip(
+            f"Valor de {property_name} leído desde infrastructure.json. "
+            "Este campo es de solo lectura."
+        )
+        self.domain_property_views[property_name] = value_input
+        row.addWidget(value_input, 1)
         return row
 
     @staticmethod
