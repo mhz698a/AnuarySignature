@@ -672,15 +672,15 @@ class VasculumApp(QMainWindow):
             QMessageBox.critical(
                 self,
                 "Actualizar resoluciones verbosas para CrayonShell",
-                f"No se pudieron exportar los JSON de resoluciones verbosas:\\n{error}",
+                f"No se pudieron exportar los JSON de resoluciones verbosas:\n{error}",
             )
             return
 
         QMessageBox.information(
             self,
             "Resoluciones verbosas exportadas",
-            "Se exportaron Architecture y Business a:\\n"
-            + "\\n".join(str(destination) for destination in destinations),
+            "Se exportaron Architecture y Business a:\n"
+            + "\n".join(str(destination) for destination in destinations),
         )
 
     def configure_dependent_path(self):
