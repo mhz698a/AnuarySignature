@@ -23,7 +23,9 @@ from character_visor.knowledge_wardrobe import (
 )
 from domain_visor.theme import Theme
 from engines.domain_infrastructure import (
+    DOMAIN_CLASSIFICATION_PROPERTIES,
     read_domain_property,
+    read_domain_value,
     update_domain_property,
 )
 
@@ -32,13 +34,20 @@ class DomainManagementDialog(QDialog):
     """Manage a domain's metadata and its _ndomain Knowledge references."""
 
     DOMAIN_PROPERTIES = ("g-OS", "g-COM", "g-CTY", "g-MOD")
-    DOMAIN_READ_ONLY_PROPERTIES = ("role", "interdomain")
+    EDITABLE_DOMAIN_PROPERTIES = (
+        *DOMAIN_PROPERTIES,
+        *DOMAIN_CLASSIFICATION_PROPERTIES,
+    )
 
     PROPERTY_PLACEHOLDERS = {
         "g-OS": "Norma BaaS del dominio",
         "g-COM": "Propiedad g-COM",
         "g-CTY": "Propiedad g-CTY",
         "g-MOD": "Propiedad g-MOD",
+        "role": "Rol del dominio",
+        "interdomain": "Interdomain asignado",
+        "hyperdomian": "Hyperdomian asignado",
+        "holodomain": "Holodomain asignado",
     }
 
     def __init__(
@@ -61,25 +70,26 @@ class DomainManagementDialog(QDialog):
         self.saved = False
         self.domain_properties = {}
         self.property_inputs = {}
-        self.domain_property_views = {}
         self.property_save_buttons = {}
         self._property_save_pulse_timers = {}
         self._property_save_end_timers = {}
         self._property_save_feedback_active = {}
 
-        for property_name in (
-            *self.DOMAIN_PROPERTIES,
-            *self.DOMAIN_READ_ONLY_PROPERTIES,
-        ):
+        for property_name in self.EDITABLE_DOMAIN_PROPERTIES:
             try:
-                value = read_domain_property(
+                reader = (
+                    read_domain_value
+                    if property_name in DOMAIN_CLASSIFICATION_PROPERTIES
+                    else read_domain_property
+                )
+                value = reader(
                     self.infrastructure_path,
                     self.domain_id,
                     self.current_name,
                     property_name,
                 )
             except (OSError, TypeError, ValueError):
-                value = ""
+                value = None if property_name in DOMAIN_CLASSIFICATION_PROPERTIES else ""
             self.domain_properties[property_name] = value
 
         self._rename_feedback_active = False
@@ -119,6 +129,16 @@ class DomainManagementDialog(QDialog):
             }}
             QLineEdit:focus {{
                 border-color: #85c1e9;
+            }}
+            QLineEdit:disabled {{
+                background-color: #202020;
+                border-color: #3d3d3d;
+                color: #888888;
+            }}
+            QPushButton:disabled {{
+                background-color: #202020;
+                border-color: #3d3d3d;
+                color: #777777;
             }}
             QPushButton {{
                 background-color: #2d2d2d;
@@ -203,9 +223,9 @@ class DomainManagementDialog(QDialog):
             self.metadata_group,
         )
         metadata_layout.addWidget(classification_label)
-        for property_name in self.DOMAIN_READ_ONLY_PROPERTIES:
+        for property_name in DOMAIN_CLASSIFICATION_PROPERTIES:
             metadata_layout.addLayout(
-                self._create_read_only_property_row(property_name)
+                self._create_property_row(property_name)
             )
 
         metadata_layout.addStretch(1)
@@ -237,14 +257,28 @@ class DomainManagementDialog(QDialog):
         row.setSpacing(6)
 
         label = QLabel(f"{property_name}:")
-        label.setFixedWidth(48)
+        label.setFixedWidth(88)
         row.addWidget(label)
 
-        line_edit = QLineEdit(self.domain_properties[property_name])
+        value = self.domain_properties[property_name]
+        is_locked = (
+            property_name in DOMAIN_CLASSIFICATION_PROPERTIES
+            and value is None
+        )
+        line_edit = QLineEdit(
+            "null" if value is None else str(value)
+        )
         line_edit.setPlaceholderText(
-            self.PROPERTY_PLACEHOLDERS[property_name]
+            self.PROPERTY_PLACEHOLDERS.get(property_name, "")
         )
         line_edit.setMinimumWidth(100)
+        line_edit.setEnabled(not is_locked)
+        if is_locked:
+            line_edit.setToolTip(
+                "Campo bloqueado porque su valor en infrastructure.json es null. "
+                "Cambia null por un valor o una cadena vacía desde el editor "
+                "de infraestructura para habilitarlo."
+            )
         line_edit.returnPressed.connect(
             lambda key=property_name: self.save_domain_property(key)
         )
@@ -253,6 +287,11 @@ class DomainManagementDialog(QDialog):
 
         save_button = QPushButton("Guardar")
         save_button.setFixedWidth(82)
+        save_button.setEnabled(not is_locked)
+        if is_locked:
+            save_button.setToolTip(
+                "Desbloquea este campo cambiando null en el editor de infraestructura."
+            )
         save_button.clicked.connect(
             lambda checked=False, key=property_name:
                 self.save_domain_property(key)
@@ -275,29 +314,6 @@ class DomainManagementDialog(QDialog):
         self._property_save_end_timers[property_name] = end_timer
         self._property_save_feedback_active[property_name] = False
 
-        return row
-
-    def _create_read_only_property_row(self, property_name: str):
-        row = QHBoxLayout()
-        row.setSpacing(6)
-
-        label = QLabel(f"{property_name}:")
-        label.setFixedWidth(75)
-        row.addWidget(label)
-
-        value_input = QLineEdit(
-            self.domain_properties[property_name],
-            self.metadata_group,
-        )
-        value_input.setReadOnly(True)
-        value_input.setPlaceholderText("Sin definir")
-        value_input.setMinimumWidth(100)
-        value_input.setToolTip(
-            f"Valor de {property_name} leído desde infrastructure.json. "
-            "Este campo es de solo lectura."
-        )
-        self.domain_property_views[property_name] = value_input
-        row.addWidget(value_input, 1)
         return row
 
     @staticmethod
@@ -354,6 +370,12 @@ class DomainManagementDialog(QDialog):
             self.year_tabs.addTab(widget, str(year))
 
     def save_domain_property(self, property_name: str):
+        if (
+            property_name in DOMAIN_CLASSIFICATION_PROPERTIES
+            and self.domain_properties.get(property_name) is None
+        ):
+            return
+
         value = self.property_inputs[property_name].text()
         try:
             update_domain_property(
