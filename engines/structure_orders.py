@@ -23,6 +23,15 @@ from engines.character_credential_backup import (
     CharacterCredentialBackupService,
 )
 from engines.structure_paths import get_structure_dir, get_structure_repo_root
+from engines.year_structure import (
+    clean_fallback_template_folder_name,
+    find_fallback_template_year,
+    is_real_directory,
+    load_folders_json,
+    MINIMAL_FALLBACK_CATEGORIES,
+)
+from engines.dependent_directory_report import DependentDirectoryReportService
+from year_visor.year_utils import calculate_id_package_default
 
 
 ORDER_SCHEMA_VERSION = 1
@@ -371,6 +380,39 @@ class StructureOrderService:
                 "path": relative.as_posix(),
             }
 
+        if operation_type == "create_year_structure":
+            try:
+                year = int(operation.get("year"))
+            except (TypeError, ValueError) as error:
+                raise StructureOrderError("El año de destino no es válido.") from error
+            if year < 1000 or year > 9999:
+                raise StructureOrderError("El año debe ser un número de cuatro dígitos.")
+
+            season_name = operation.get("season_name")
+            if season_name is not None:
+                if not isinstance(season_name, str):
+                    raise StructureOrderError("El nombre de temporada debe ser texto.")
+                season_name = season_name.strip()
+                if (
+                    not season_name
+                    or season_name in {".", ".."}
+                    or any(character in season_name for character in '/\\\\<>:"|?*')
+                    or season_name.endswith((" ", "."))
+                ):
+                    raise StructureOrderError(
+                        "El nombre de temporada está vacío o contiene caracteres no permitidos."
+                    )
+
+            return {
+                "id": order_id,
+                "title": order["title"].strip(),
+                "description": order["description"].strip(),
+                "operation_type": operation_type,
+                "year": year,
+                "season_name": season_name,
+                "season_name_required": season_name is None,
+            }
+
         if operation_type in {
             "delete", "delete_file", "delete_directory", "remove",
             "move", "rename", "unlink", "wipe", "trash",
@@ -383,7 +425,7 @@ class StructureOrderService:
         raise StructureOrderError(
             f"Tipo de operación no permitido: {operation_type!r}. "
             "Solo se aceptan update_character_credential, replace_character_asset, "
-            "update_dependent_json y create_directory."
+            "update_dependent_json, create_directory y create_year_structure."
         )
 
     @staticmethod
@@ -825,6 +867,205 @@ class StructureOrderService:
             ).as_posix(),
         }
 
+    def _apply_create_year_structure(
+        self,
+        validated: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Create one empty year tree using the same template rules as year creation."""
+        year = validated["year"]
+        season_name = validated.get("season_name")
+        if not isinstance(season_name, str) or not season_name.strip():
+            raise StructureOrderError(
+                "La aplicación necesita el nombre de la temporada antes de crear el año."
+            )
+        season_name = season_name.strip()
+
+        today = datetime.now().date()
+        if year < today.year or year > today.year + 1:
+            raise StructureOrderError(
+                f"El año {year} no está dentro del periodo permitido para crear años."
+            )
+        if year == today.year + 1 and today.month != 12:
+            raise StructureOrderError(
+                "El año siguiente solo se puede crear durante diciembre."
+            )
+
+        if not self._is_plain_directory(self.dependent_root):
+            raise StructureOrderError(
+                "La carpeta master configurada no existe o no es un directorio regular."
+            )
+        target_path = self.dependent_root / str(year)
+        if target_path.exists() or target_path.is_symlink():
+            raise StructureOrderError(
+                f"El año {year} ya existe. No se reemplazó ni modificó su contenido."
+            )
+
+        prefix = f"{max(0, year - 2003):02d}"
+        folders_path = self.structure_dir / "folders.json"
+        infrastructure_path = self.structure_dir / "infrastructure.json"
+        folders_data = load_folders_json(folders_path)
+        template_year = None
+        structure_source = "folders.json" if folders_data is not None else ""
+
+        if folders_data is not None:
+            for folder_name, subfolders in folders_data.items():
+                if (
+                    not isinstance(folder_name, str)
+                    or not folder_name.strip()
+                    or folder_name in {".", ".."}
+                    or any(character in folder_name for character in '/\\\\<>:"|?*')
+                    or not isinstance(subfolders, list)
+                ):
+                    raise StructureOrderError(
+                        "folders.json contiene una categoría o una lista de subcarpetas no válida."
+                    )
+                for subfolder in subfolders:
+                    if (
+                        not isinstance(subfolder, str)
+                        or not subfolder.strip()
+                        or subfolder in {".", ".."}
+                        or any(character in subfolder for character in '/\\\\<>:"|?*')
+                    ):
+                        raise StructureOrderError(
+                            f"folders.json contiene una subcarpeta no válida en {folder_name!r}."
+                        )
+        else:
+            template_year = find_fallback_template_year(
+                self.dependent_root,
+                today.year,
+            )
+            structure_source = (
+                "fallback_template" if template_year is not None else "minimal_fallback"
+            )
+
+        staging_path = Path(
+            tempfile.mkdtemp(
+                prefix=f".{year}.{validated['id']}.",
+                suffix=".tmp",
+                dir=self.dependent_root,
+            )
+        )
+        created_directories: list[str] = []
+        try:
+            if folders_data is not None:
+                for folder_name, subfolders in folders_data.items():
+                    category_name = (
+                        f"___[{season_name}]"
+                        if folder_name == "___[]"
+                        else folder_name.strip()
+                    )
+                    main_name = f"{prefix}. {category_name}"
+                    main_path = staging_path / main_name
+                    main_path.mkdir()
+                    created_directories.append(main_name)
+                    for subfolder in subfolders:
+                        child_name = f"{prefix}. {subfolder.strip()}"
+                        (main_path / child_name).mkdir()
+                        created_directories.append(f"{main_name}/{child_name}")
+            elif template_year is not None:
+                template_dir = self.dependent_root / str(template_year)
+                for item in template_dir.iterdir():
+                    if not is_real_directory(item):
+                        continue
+                    clean_name = clean_fallback_template_folder_name(
+                        item.name,
+                        season_name,
+                    )
+                    main_name = f"{prefix}. {clean_name}"
+                    main_path = staging_path / main_name
+                    main_path.mkdir()
+                    created_directories.append(main_name)
+                    for child in item.iterdir():
+                        if not is_real_directory(child):
+                            continue
+                        clean_child = clean_fallback_template_folder_name(
+                            child.name,
+                            season_name,
+                        )
+                        child_name = f"{prefix}. {clean_child}"
+                        (main_path / child_name).mkdir()
+                        created_directories.append(f"{main_name}/{child_name}")
+            else:
+                for category in MINIMAL_FALLBACK_CATEGORIES:
+                    clean_name = (
+                        f"___[{season_name}]"
+                        if category == "___[]"
+                        else category
+                    )
+                    main_name = f"{prefix}. {clean_name}"
+                    (staging_path / main_name).mkdir()
+                    created_directories.append(main_name)
+
+            identity_dir_name = f"{prefix}. identity"
+            identity_dir = staging_path / identity_dir_name
+            identity_dir.mkdir(exist_ok=True)
+            if identity_dir_name not in created_directories:
+                created_directories.append(identity_dir_name)
+
+            id_package_default = calculate_id_package_default(
+                year,
+                infrastructure_path,
+            )
+            year_payload = {
+                "year_data": {
+                    "year": str(year),
+                    "prefix": prefix,
+                    "season_name": season_name,
+                    "season_abreviation": "",
+                    "esentia_name": "",
+                    "id_package_default": id_package_default,
+                    "other_id_package_default": [],
+                }
+            }
+            identity_file_name = f"The_ID_Year_{year}.json"
+            _atomic_write_json(identity_dir / identity_file_name, year_payload)
+
+            # Publish the fully prepared tree in one directory rename. A destination
+            # created after preview is still rejected; no existing year is merged.
+            if target_path.exists() or target_path.is_symlink():
+                raise StructureOrderError(
+                    f"El año {year} apareció durante la operación. No se modificó."
+                )
+            os.rename(staging_path, target_path)
+        except Exception:
+            if staging_path.exists():
+                shutil.rmtree(staging_path, ignore_errors=True)
+            raise
+
+        report_warning = ""
+        report_updated = False
+        try:
+            DependentDirectoryReportService(
+                self.dependent_root,
+                self.structure_dir / "dependent_directory_report.json",
+                structure_definition_path=folders_path,
+            ).generate_or_update()
+            report_updated = True
+        except Exception as error:
+            report_warning = str(error)
+
+        return {
+            "operation": "create_year_structure",
+            "year": year,
+            "season_name": season_name,
+            "prefix": prefix,
+            "year_directory": str(target_path.relative_to(self.dependent_root)),
+            "season_master_directory": (
+                f"{year}/{prefix}. ___[{season_name}]"
+            ),
+            "identity_file": (
+                f"{year}/{identity_dir_name}/{identity_file_name}"
+            ),
+            "id_package_default": id_package_default,
+            "structure_source": structure_source,
+            "template_year": template_year,
+            "created_directory_count": len(created_directories),
+            "created_directories": created_directories,
+            "directory_report_updated": report_updated,
+            "directory_report_warning": report_warning,
+            "existing_content_overwritten": False,
+        }
+
     def apply_order(self, order: dict[str, Any]) -> dict[str, Any]:
         """Apply one already reviewed order. This method never deletes files."""
         validated = self.validate_order(order)
@@ -848,6 +1089,8 @@ class StructureOrderService:
             details = self._apply_json_update(validated)
         elif operation_type == "create_directory":
             details = self._apply_create_directory(validated)
+        elif operation_type == "create_year_structure":
+            details = self._apply_create_year_structure(validated)
         else:
             raise StructureOrderError("La operación dejó de ser válida.")
 
@@ -973,4 +1216,18 @@ class StructureOrderService:
             )
         if operation == "create_directory":
             return f"Crear directorio: {validated['path']}"
+        if operation == "create_year_structure":
+            season = (
+                validated["season_name"]
+                if validated.get("season_name")
+                else "[se solicitará al aplicar]"
+            )
+            return (
+                f"Crear estructura anual: {validated['year']} (prefijo "
+                f"{max(0, validated['year'] - 2003):02d}).\\n"
+                f"Temporada master: {max(0, validated['year'] - 2003):02d}. ___[{season}]\\n"
+                "Crear las carpetas y subcarpetas de folders.json, el archivo "
+                "The_ID_Year correspondiente y actualizar el reporte de directorios. "
+                "No copiar datos de otros años ni sobrescribir contenido existente."
+            )
         return "Operación no reconocida."
