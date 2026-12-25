@@ -101,6 +101,38 @@ Actualiza un JSON existente dentro de la unidad dependiente. Requiere:
 Antes de reemplazar el documento se guarda una copia íntegra del JSON previo en
 `%LOCALAPPDATA%\\AnuarySignature\\Backups\\DependentOrders`.
 
+### `create_year_structure`
+
+Crea un año completo con la misma convención de prefijos y estructura que el
+creador de años de AnuarySignature. La orden declara únicamente el año; el
+nombre de temporada se solicita en la aplicación, antes de la confirmación
+final. Ejemplo:
+
+```json
+{
+  "type": "create_year_structure",
+  "year": 2027
+}
+```
+
+La operación lee `folders.json` desde el checkout local de Structure. Si el
+archivo no está disponible o no es válido, utiliza la misma prioridad de
+plantilla que el creador de años: año actual, año anterior y año máximo
+existente; si no hay plantilla, utiliza las categorías mínimas existentes.
+
+El prefijo se calcula como `max(0, year - 2003)`, con dos dígitos. La carpeta
+especial `___[]` recibe el nombre de temporada indicado por el usuario. Se
+crea `The_ID_Year_<year>.json` con los campos y el identificador de paquete
+calculados por las funciones existentes. El reporte de directorios se actualiza
+después de publicar la estructura.
+
+Toda la estructura se prepara en un directorio temporal dentro de la unidad
+dependiente y se publica mediante un único cambio de nombre de directorio.
+Si el año de destino ya existe, la operación se rechaza sin combinar,
+sobrescribir ni modificar su contenido. No se copian archivos ni credenciales
+de otros años.
+
+
 ### `create_directory`
 
 Crea un directorio dentro de la unidad dependiente si no existe:
