@@ -1224,8 +1224,8 @@ class StructureOrderService:
             )
             return (
                 f"Crear estructura anual: {validated['year']} (prefijo "
-                f"{max(0, validated['year'] - 2003):02d}).\\n"
-                f"Temporada master: {max(0, validated['year'] - 2003):02d}. ___[{season}]\\n"
+                f"{max(0, validated['year'] - 2003):02d}).\n"
+                f"Temporada master: {max(0, validated['year'] - 2003):02d}. ___[{season}]\n"
                 "Crear las carpetas y subcarpetas de folders.json, el archivo "
                 "The_ID_Year correspondiente y actualizar el reporte de directorios. "
                 "No copiar datos de otros años ni sobrescribir contenido existente."
