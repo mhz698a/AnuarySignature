@@ -13,6 +13,8 @@ from PyQt6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
+    QDialog,
+    QInputDialog,
     QPushButton,
     QTextEdit,
     QVBoxLayout,
@@ -213,6 +215,63 @@ class StructureOrdersDialog(QDialog):
             return
 
         validated = entry["validated"]
+        order_to_apply = entry["order"]
+        validated_for_apply = validated
+
+        if (
+            validated["operation_type"] == "create_year_structure"
+            and validated.get("season_name_required")
+        ):
+            season_dialog = QInputDialog(self)
+            season_dialog.setWindowTitle("Nombre de la temporada 2027")
+            season_dialog.setLabelText(
+                f"Nombre que llevará la carpeta master del año {validated['year']}:"
+            )
+            season_dialog.setTextValue("")
+            season_dialog.setOkButtonText("Continuar")
+            season_dialog.setCancelButtonText("Cancelar")
+            season_dialog.setStyleSheet(f"""
+                QInputDialog, QWidget {{
+                    background-color: {Theme.APP_BACKGROUND};
+                    color: {Theme.TEXT_WHITE};
+                    font-family: Arial;
+                    font-size: 11px;
+                }}
+                QLabel {{ color: {Theme.TEXT_WHITE}; }}
+                QLineEdit {{
+                    background-color: #1e1e1e;
+                    border: 1px solid #555555;
+                    border-radius: 4px;
+                    padding: 6px;
+                    color: {Theme.TEXT_WHITE};
+                }}
+                QPushButton {{
+                    background-color: #2d2d2d;
+                    border: 1px solid #555555;
+                    border-radius: 4px;
+                    padding: 6px 12px;
+                    color: {Theme.TEXT_WHITE};
+                }}
+            """)
+            if season_dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            season_name = season_dialog.textValue().strip()
+            if not season_name:
+                QMessageBox.warning(
+                    self,
+                    "Nombre de temporada obligatorio",
+                    "No se creó el año. Debes indicar el nombre de la temporada.",
+                )
+                return
+            order_to_apply = {
+                **entry["order"],
+                "operation": {
+                    **entry["order"]["operation"],
+                    "season_name": season_name,
+                },
+            }
+            validated_for_apply = self.service.validate_order(order_to_apply)
+
         confirmation = QMessageBox(self)
         confirmation.setIcon(QMessageBox.Icon.Warning)
         confirmation.setWindowTitle("Confirmar aplicación de orden")
@@ -238,7 +297,7 @@ class StructureOrdersDialog(QDialog):
         self.apply_button.setEnabled(False)
         self.refresh_button.setEnabled(False)
         try:
-            result = self.service.apply_order(entry["order"])
+            result = self.service.apply_order(order_to_apply)
         except (StructureOrderError, OSError, ValueError) as error:
             QMessageBox.critical(
                 self,
