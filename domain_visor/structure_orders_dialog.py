@@ -7,7 +7,6 @@ from pathlib import Path
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
-    QDialog,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -223,7 +222,7 @@ class StructureOrdersDialog(QDialog):
             and validated.get("season_name_required")
         ):
             season_dialog = QInputDialog(self)
-            season_dialog.setWindowTitle("Nombre de la temporada 2027")
+            season_dialog.setWindowTitle(f"Nombre de la temporada {validated['year']}")
             season_dialog.setLabelText(
                 f"Nombre que llevará la carpeta master del año {validated['year']}:"
             )
@@ -277,8 +276,8 @@ class StructureOrdersDialog(QDialog):
         confirmation.setWindowTitle("Confirmar aplicación de orden")
         confirmation.setText(
             f"¿Aplicar la siguiente orden?\n\n"
-            f"{validated['title']}\n"
-            f"{self.service.describe_order(validated)}"
+            f"{validated_for_apply['title']}\n"
+            f"{self.service.describe_order(validated_for_apply)}"
         )
         confirmation.setInformativeText(
             "Los archivos JSON existentes se respaldarán antes de modificarlos. "
