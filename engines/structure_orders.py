@@ -870,8 +870,9 @@ class StructureOrderService:
     def _apply_create_year_structure(
         self,
         validated: dict[str, Any],
+        progress_callback=None,
     ) -> dict[str, Any]:
-        """Create one empty year tree using the same template rules as year creation."""
+        """Create one empty year tree and report each visible operation stage."""
         year = validated["year"]
         season_name = validated.get("season_name")
         if not isinstance(season_name, str) or not season_name.strip():
@@ -879,6 +880,10 @@ class StructureOrderService:
                 "La aplicación necesita el nombre de la temporada antes de crear el año."
             )
         season_name = season_name.strip()
+
+        def notify(phase: str, current: int, total: int, message: str) -> None:
+            if progress_callback is not None:
+                progress_callback(phase, current, total, message)
 
         today = datetime.now().date()
         if year < today.year or year > today.year + 1:
@@ -905,6 +910,7 @@ class StructureOrderService:
         infrastructure_path = self.structure_dir / "infrastructure.json"
         folders_data = load_folders_json(folders_path)
         template_year = None
+        template_plan = []
         structure_source = "folders.json" if folders_data is not None else ""
 
         if folders_data is not None:
@@ -929,15 +935,45 @@ class StructureOrderService:
                         raise StructureOrderError(
                             f"folders.json contiene una subcarpeta no válida en {folder_name!r}."
                         )
+            folder_steps_total = (
+                len(folders_data)
+                + sum(len(subfolders) for subfolders in folders_data.values())
+                + 1
+            )
         else:
             template_year = find_fallback_template_year(
                 self.dependent_root,
                 today.year,
             )
+            if template_year is not None:
+                template_dir = self.dependent_root / str(template_year)
+                template_plan = [
+                    (
+                        item,
+                        [
+                            child for child in item.iterdir()
+                            if is_real_directory(child)
+                        ],
+                    )
+                    for item in template_dir.iterdir()
+                    if is_real_directory(item)
+                ]
             structure_source = (
                 "fallback_template" if template_year is not None else "minimal_fallback"
             )
+            folder_steps_total = (
+                len(template_plan)
+                + sum(len(children) for _, children in template_plan)
+                if template_year is not None
+                else len(MINIMAL_FALLBACK_CATEGORIES)
+            ) + 1
 
+        notify(
+            "folders",
+            0,
+            folder_steps_total,
+            "Preparando la creación de carpetas…",
+        )
         staging_path = Path(
             tempfile.mkdtemp(
                 prefix=f".{year}.{validated['id']}.",
@@ -946,6 +982,18 @@ class StructureOrderService:
             )
         )
         created_directories: list[str] = []
+        completed_folder_steps = 0
+
+        def advance_folder(message: str) -> None:
+            nonlocal completed_folder_steps
+            completed_folder_steps += 1
+            notify(
+                "folders",
+                completed_folder_steps,
+                folder_steps_total,
+                message,
+            )
+
         try:
             if folders_data is not None:
                 for folder_name, subfolders in folders_data.items():
@@ -958,15 +1006,15 @@ class StructureOrderService:
                     main_path = staging_path / main_name
                     main_path.mkdir()
                     created_directories.append(main_name)
+                    advance_folder(f"Carpeta creada: {main_name}")
+
                     for subfolder in subfolders:
                         child_name = f"{prefix}. {subfolder.strip()}"
                         (main_path / child_name).mkdir()
                         created_directories.append(f"{main_name}/{child_name}")
+                        advance_folder(f"Subcarpeta creada: {main_name}/{child_name}")
             elif template_year is not None:
-                template_dir = self.dependent_root / str(template_year)
-                for item in template_dir.iterdir():
-                    if not is_real_directory(item):
-                        continue
+                for item, children in template_plan:
                     clean_name = clean_fallback_template_folder_name(
                         item.name,
                         season_name,
@@ -975,9 +1023,9 @@ class StructureOrderService:
                     main_path = staging_path / main_name
                     main_path.mkdir()
                     created_directories.append(main_name)
-                    for child in item.iterdir():
-                        if not is_real_directory(child):
-                            continue
+                    advance_folder(f"Carpeta creada: {main_name}")
+
+                    for child in children:
                         clean_child = clean_fallback_template_folder_name(
                             child.name,
                             season_name,
@@ -985,6 +1033,9 @@ class StructureOrderService:
                         child_name = f"{prefix}. {clean_child}"
                         (main_path / child_name).mkdir()
                         created_directories.append(f"{main_name}/{child_name}")
+                        advance_folder(
+                            f"Subcarpeta creada: {main_name}/{child_name}"
+                        )
             else:
                 for category in MINIMAL_FALLBACK_CATEGORIES:
                     clean_name = (
@@ -995,13 +1046,21 @@ class StructureOrderService:
                     main_name = f"{prefix}. {clean_name}"
                     (staging_path / main_name).mkdir()
                     created_directories.append(main_name)
+                    advance_folder(f"Carpeta creada: {main_name}")
 
             identity_dir_name = f"{prefix}. identity"
             identity_dir = staging_path / identity_dir_name
             identity_dir.mkdir(exist_ok=True)
             if identity_dir_name not in created_directories:
                 created_directories.append(identity_dir_name)
+            advance_folder(f"Carpeta de identidad preparada: {identity_dir_name}")
 
+            notify(
+                "identity",
+                0,
+                1,
+                f"Generando The_ID_Year_{year}.json…",
+            )
             id_package_default = calculate_id_package_default(
                 year,
                 infrastructure_path,
@@ -1019,7 +1078,14 @@ class StructureOrderService:
             }
             identity_file_name = f"The_ID_Year_{year}.json"
             _atomic_write_json(identity_dir / identity_file_name, year_payload)
+            notify(
+                "identity",
+                1,
+                1,
+                f"Archivo creado: {identity_dir_name}/{identity_file_name}",
+            )
 
+            notify("publish", 0, 1, "Publicando la estructura anual…")
             # Publish the fully prepared tree in one directory rename. A destination
             # created after preview is still rejected; no existing year is merged.
             if target_path.exists() or target_path.is_symlink():
@@ -1027,6 +1093,7 @@ class StructureOrderService:
                     f"El año {year} apareció durante la operación. No se modificó."
                 )
             os.rename(staging_path, target_path)
+            notify("publish", 1, 1, f"Estructura {year} publicada correctamente.")
         except Exception:
             if staging_path.exists():
                 shutil.rmtree(staging_path, ignore_errors=True)
@@ -1035,14 +1102,30 @@ class StructureOrderService:
         report_warning = ""
         report_updated = False
         try:
+            notify(
+                "report",
+                0,
+                0,
+                "Preparando el inventario de años y directorios…",
+            )
+
+            def report_progress(current: int, total: int, message: str) -> None:
+                notify("report", current, total, message)
+
             DependentDirectoryReportService(
                 self.dependent_root,
                 self.structure_dir / "dependent_directory_report.json",
                 structure_definition_path=folders_path,
-            ).generate_or_update()
+            ).generate_or_update(progress_callback=report_progress)
             report_updated = True
         except Exception as error:
             report_warning = str(error)
+            notify(
+                "report",
+                0,
+                0,
+                f"No se pudo actualizar el reporte: {report_warning}",
+            )
 
         return {
             "operation": "create_year_structure",
@@ -1066,7 +1149,7 @@ class StructureOrderService:
             "existing_content_overwritten": False,
         }
 
-    def apply_order(self, order: dict[str, Any]) -> dict[str, Any]:
+    def apply_order(self, order: dict[str, Any], progress_callback=None) -> dict[str, Any]:
         """Apply one already reviewed order. This method never deletes files."""
         validated = self.validate_order(order)
         state = self._load_state()
@@ -1090,7 +1173,17 @@ class StructureOrderService:
         elif operation_type == "create_directory":
             details = self._apply_create_directory(validated)
         elif operation_type == "create_year_structure":
-            details = self._apply_create_year_structure(validated)
+            if progress_callback is not None:
+                progress_callback(
+                    "prepare",
+                    0,
+                    1,
+                    "Validando la orden y comprobando el destino…",
+                )
+            details = self._apply_create_year_structure(
+                validated,
+                progress_callback=progress_callback,
+            )
         else:
             raise StructureOrderError("La operación dejó de ser válida.")
 
@@ -1111,8 +1204,22 @@ class StructureOrderService:
             "applied_at": applied_at,
             "operation": operation_type,
         }
+        if operation_type == "create_year_structure" and progress_callback is not None:
+            progress_callback(
+                "save",
+                0,
+                1,
+                "Guardando el registro local y el resultado de la orden…",
+            )
         _atomic_write_json(self.state_path, state)
         self._write_result(order_id, result)
+        if operation_type == "create_year_structure" and progress_callback is not None:
+            progress_callback(
+                "complete",
+                1,
+                1,
+                "La orden y su resultado quedaron registrados.",
+            )
         return result
 
     def load_pending_orders(self) -> list[dict[str, Any]]:
