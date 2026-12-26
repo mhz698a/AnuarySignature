@@ -444,3 +444,107 @@ def test_order_retry_does_not_overwrite_existing_prechange_backup(tmp_path):
 
     assert backup_path.read_bytes() == b"previous-original-backup"
     assert credential.read_bytes() == old_bytes
+
+
+def test_create_year_structure_uses_template_and_writes_year_identity(tmp_path):
+    service, manager, dependent, structure_dir, credential = setup_order_service(tmp_path)
+    folders = {
+        "___[]": ["_eps.on", "_eps.v1"],
+        "album": ["_ahead", "_edits"],
+        "identity": [],
+        "knowledge": [],
+        "music": ["_b.r"],
+    }
+    (structure_dir / "folders.json").write_text(
+        json.dumps(folders, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    infrastructure = [
+        {
+            "superdomain": "redimere_de_dorothy",
+            "domains": [
+                {"range": "2023-2025"},
+                {"range": "2026-2028"},
+            ],
+        }
+    ]
+    (structure_dir / "infrastructure.json").write_text(
+        json.dumps(infrastructure, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    pending_order = make_order({
+        "type": "create_year_structure",
+        "year": 2027,
+    }, order_id="order-year-2027")
+    preview = service.validate_order(pending_order)
+    assert preview["season_name_required"] is True
+    assert "se solicitará al aplicar" in service.describe_order(preview)
+
+    pending_order["operation"]["season_name"] = "Nueva temporada"
+    progress_events = []
+    result = service.apply_order(
+        pending_order,
+        progress_callback=lambda stage, current, total, message: progress_events.append(
+            (stage, current, total, message)
+        ),
+    )
+
+    progress_stages = {event[0] for event in progress_events}
+    assert {
+        "prepare", "folders", "identity", "publish", "report", "save", "complete"
+    }.issubset(progress_stages)
+    folder_events = [event for event in progress_events if event[0] == "folders"]
+    assert folder_events[-1][1] == folder_events[-1][2]
+
+    year_root = dependent / "2027"
+    prefix = "24"
+    assert (year_root / f"{prefix}. ___[Nueva temporada]" / f"{prefix}. _eps.on").is_dir()
+    assert (year_root / f"{prefix}. ___[Nueva temporada]" / f"{prefix}. _eps.v1").is_dir()
+    assert (year_root / f"{prefix}. album" / f"{prefix}. _ahead").is_dir()
+    assert (year_root / f"{prefix}. album" / f"{prefix}. _edits").is_dir()
+    assert (year_root / f"{prefix}. music" / f"{prefix}. _b.r").is_dir()
+    assert (year_root / f"{prefix}. identity").is_dir()
+
+    identity_path = year_root / f"{prefix}. identity" / "The_ID_Year_2027.json"
+    identity = json.loads(identity_path.read_text(encoding="utf-8"))["year_data"]
+    assert identity == {
+        "year": "2027",
+        "prefix": "24",
+        "season_name": "Nueva temporada",
+        "season_abreviation": "",
+        "esentia_name": "",
+        "id_package_default": "DO-02-24-00A",
+        "other_id_package_default": [],
+    }
+    assert result["details"]["existing_content_overwritten"] is False
+    assert result["details"]["season_master_directory"] == (
+        "2027/24. ___[Nueva temporada]"
+    )
+    assert (dependent / "2018" / "15. album").is_dir()
+
+
+def test_create_year_structure_rejects_existing_year_without_modifying_it(tmp_path):
+    service, manager, dependent, structure_dir, credential = setup_order_service(tmp_path)
+    existing_year = dependent / "2027"
+    existing_year.mkdir()
+    sentinel = existing_year / "keep.txt"
+    sentinel.write_text("preserve", encoding="utf-8")
+    (structure_dir / "folders.json").write_text(
+        json.dumps({"___[]": [], "identity": []}),
+        encoding="utf-8",
+    )
+    order = make_order({
+        "type": "create_year_structure",
+        "year": 2027,
+        "season_name": "Nueva temporada",
+    }, order_id="order-year-duplicate")
+
+    try:
+        service.apply_order(order)
+    except StructureOrderError as error:
+        assert "ya existe" in str(error)
+    else:
+        raise AssertionError("An existing year must never be overwritten")
+
+    assert sentinel.read_text(encoding="utf-8") == "preserve"
