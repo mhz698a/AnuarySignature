@@ -482,7 +482,20 @@ def test_create_year_structure_uses_template_and_writes_year_identity(tmp_path):
     assert "se solicitará al aplicar" in service.describe_order(preview)
 
     pending_order["operation"]["season_name"] = "Nueva temporada"
-    result = service.apply_order(pending_order)
+    progress_events = []
+    result = service.apply_order(
+        pending_order,
+        progress_callback=lambda stage, current, total, message: progress_events.append(
+            (stage, current, total, message)
+        ),
+    )
+
+    progress_stages = {event[0] for event in progress_events}
+    assert {
+        "prepare", "folders", "identity", "publish", "report", "save", "complete"
+    }.issubset(progress_stages)
+    folder_events = [event for event in progress_events if event[0] == "folders"]
+    assert folder_events[-1][1] == folder_events[-1][2]
 
     year_root = dependent / "2027"
     prefix = "24"
