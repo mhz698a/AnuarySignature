@@ -124,10 +124,17 @@ El prefijo se calcula como `max(0, year - 2003)`, con dos dígitos. La carpeta
 especial `___[]` recibe el nombre de temporada indicado por el usuario. Se
 crea `The_ID_Year_<year>.json` con los campos y el identificador de paquete
 calculados por las funciones existentes. El reporte de directorios se actualiza
-después de publicar la estructura. La aplicación ejecuta la operación anual y
-la actualización del inventario en un trabajador Qt independiente, de modo que
-el escaneo completo de la unidad no bloquea la interfaz. El diálogo informa
-cuando la operación continúa y evita cerrarse mientras el trabajador está activo.
+después de publicar la estructura.
+
+La aplicación ejecuta la operación anual y la actualización del inventario en
+un trabajador Qt independiente, de modo que el escaneo completo de la unidad
+no bloquea la interfaz. Durante la ejecución, el diálogo muestra seis etapas:
+validación, creación de carpetas, generación de identidad, publicación de la
+estructura, actualización del inventario y guardado del resultado. La creación
+de carpetas informa el avance de cada directorio. En el inventario, la barra
+permanece indeterminada mientras se prepara el plan de escaneo y después muestra
+el conteo real de directorios procesados, junto con el año y carpeta actuales.
+El diálogo evita cerrarse mientras el trabajador está activo.
 
 Toda la estructura se prepara en un directorio temporal dentro de la unidad
 dependiente y se publica mediante un único cambio de nombre de directorio.
