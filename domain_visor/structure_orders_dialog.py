@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QHBoxLayout,
@@ -23,6 +23,26 @@ from domain_visor.theme import Theme
 from engines.structure_orders import StructureOrderError, StructureOrderService
 
 
+class StructureOrderApplyWorker(QThread):
+    """Apply a full-year order away from the Qt interface thread."""
+
+    order_succeeded = pyqtSignal(object)
+    order_failed = pyqtSignal(str)
+
+    def __init__(self, service, order: dict, parent=None):
+        super().__init__(parent)
+        self.service = service
+        self.order = order
+
+    def run(self):
+        try:
+            result = self.service.apply_order(self.order)
+        except Exception as error:
+            self.order_failed.emit(f"{type(error).__name__}: {error}")
+        else:
+            self.order_succeeded.emit(result)
+
+
 class StructureOrdersDialog(QDialog):
     """Display pending GitHub orders and apply only the one the user approves."""
 
@@ -36,6 +56,7 @@ class StructureOrdersDialog(QDialog):
         self.dependent_path = Path(dependent_path)
         self.character_manager = character_manager
         self.orders_applied = False
+        self._apply_worker: StructureOrderApplyWorker | None = None
         self.service = StructureOrderService(
             dependent_path=self.dependent_path,
             character_manager=character_manager,
@@ -205,6 +226,97 @@ class StructureOrdersDialog(QDialog):
         )
         self.apply_button.setEnabled(True)
 
+    def _start_annual_order_worker(self, order: dict):
+        """Apply year creation and its directory inventory without blocking the GUI."""
+        if self._apply_worker is not None:
+            return
+
+        self.apply_button.setEnabled(False)
+        self.refresh_button.setEnabled(False)
+        self.close_button.setEnabled(False)
+        self.status_label.setText(
+            "Creando la estructura anual y actualizando el reporte de directorios "
+            "en segundo plano. La ventana seguirá respondiendo."
+        )
+
+        worker = StructureOrderApplyWorker(self.service, order, self)
+        worker.order_succeeded.connect(self._on_annual_order_succeeded)
+        worker.order_failed.connect(self._on_annual_order_failed)
+        worker.finished.connect(self._on_annual_order_worker_finished)
+        self._apply_worker = worker
+        worker.start()
+
+    def _on_annual_order_succeeded(self, result: dict):
+        self.orders_applied = True
+        details = result.get("details", {})
+        report_warning = details.get("directory_report_warning", "")
+        if details.get("directory_report_updated"):
+            status = (
+                f"Orden {result['order_id']} aplicada. La estructura anual y el "
+                "reporte de directorios se actualizaron correctamente."
+            )
+            message = (
+                "La estructura anual se creó correctamente.\n\n"
+                f"Carpeta: {details.get('year_directory', '')}\n"
+                f"Temporada: {details.get('season_master_directory', '')}\n"
+                "El reporte de directorios también se actualizó."
+            )
+        else:
+            status = (
+                f"Orden {result['order_id']} aplicada. El año se creó, pero el "
+                "reporte de directorios necesita actualizarse manualmente."
+            )
+            message = (
+                "La estructura anual se creó correctamente, pero no se pudo "
+                "actualizar el reporte de directorios.\n\n"
+                f"Carpeta: {details.get('year_directory', '')}\n"
+                "Puedes generar el reporte desde Herramientas.\n\n"
+                f"Detalle: {report_warning or 'Error no especificado'}"
+            )
+
+        self.status_label.setText(status)
+        QMessageBox.information(self, "Orden aplicada", message)
+        self._reload_orders()
+
+    def _on_annual_order_failed(self, message: str):
+        self.status_label.setText(
+            "No se pudo completar la orden anual. Comprueba el directorio 2027 "
+            "antes de intentar aplicarla de nuevo."
+        )
+        QMessageBox.critical(
+            self,
+            "Error al crear el año",
+            "La operación terminó con un error. La interfaz permaneció activa.\n\n"
+            "Antes de reintentar, comprueba si 2027 ya existe y revisa el registro "
+            "de órdenes aplicadas. No se debe repetir una orden si el directorio "
+            "ya se publicó.\n\n"
+            f"Detalle: {message}",
+        )
+        self._reload_orders()
+
+    def _on_annual_order_worker_finished(self):
+        worker = self._apply_worker
+        self._apply_worker = None
+        self.refresh_button.setEnabled(True)
+        self.close_button.setEnabled(True)
+        self.apply_button.setEnabled(
+            0 <= self.order_list.currentRow() < len(self.entries)
+            and not self.entries[self.order_list.currentRow()]["error"]
+        )
+        if worker is not None:
+            worker.deleteLater()
+
+    def closeEvent(self, event):
+        worker = self._apply_worker
+        if worker is not None and worker.isRunning():
+            event.ignore()
+            self.status_label.setText(
+                "La creación anual continúa en segundo plano. "
+                "El diálogo se cerrará cuando termine la operación."
+            )
+            return
+        super().closeEvent(event)
+
     def _apply_selected_order(self):
         row = self.order_list.currentRow()
         if row < 0 or row >= len(self.entries):
@@ -291,6 +403,10 @@ class StructureOrdersDialog(QDialog):
         confirmation.setDefaultButton(apply_button)
         confirmation.exec()
         if confirmation.clickedButton() is not apply_button:
+            return
+
+        if validated_for_apply["operation_type"] == "create_year_structure":
+            self._start_annual_order_worker(order_to_apply)
             return
 
         self.apply_button.setEnabled(False)
