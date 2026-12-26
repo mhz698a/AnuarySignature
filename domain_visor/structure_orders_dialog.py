@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
     QInputDialog,
+    QProgressBar,
     QPushButton,
     QTextEdit,
     QVBoxLayout,
@@ -28,6 +29,7 @@ class StructureOrderApplyWorker(QThread):
 
     order_succeeded = pyqtSignal(object)
     order_failed = pyqtSignal(str)
+    progress = pyqtSignal(str, int, int, str)
 
     def __init__(self, service, order: dict, parent=None):
         super().__init__(parent)
@@ -36,7 +38,10 @@ class StructureOrderApplyWorker(QThread):
 
     def run(self):
         try:
-            result = self.service.apply_order(self.order)
+            result = self.service.apply_order(
+                self.order,
+                progress_callback=self.progress.emit,
+            )
         except Exception as error:
             self.order_failed.emit(f"{type(error).__name__}: {error}")
         else:
@@ -99,6 +104,18 @@ class StructureOrdersDialog(QDialog):
                 color: #777777;
                 border-color: #383838;
             }}
+            QProgressBar {{
+                background-color: #1e1e1e;
+                border: 1px solid #444444;
+                border-radius: 4px;
+                height: 16px;
+                color: {Theme.TEXT_WHITE};
+                text-align: center;
+            }}
+            QProgressBar::chunk {{
+                background-color: #3979b7;
+                border-radius: 3px;
+            }}
         """)
 
         self._build_ui()
@@ -149,6 +166,20 @@ class StructureOrdersDialog(QDialog):
         self.status_label = QLabel("")
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
+
+        self.progress_detail_label = QLabel("")
+        self.progress_detail_label.setWordWrap(True)
+        self.progress_detail_label.setStyleSheet("color: #bdbdbd;")
+        self.progress_detail_label.setVisible(False)
+        layout.addWidget(self.progress_detail_label)
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setTextVisible(True)
+        self.progress_bar.setFormat("%p%")
+        self.progress_bar.setVisible(False)
+        layout.addWidget(self.progress_bar)
 
         footer = QHBoxLayout()
         self.refresh_button = QPushButton("Actualizar lista")
@@ -235,16 +266,52 @@ class StructureOrdersDialog(QDialog):
         self.refresh_button.setEnabled(False)
         self.close_button.setEnabled(False)
         self.status_label.setText(
-            "Creando la estructura anual y actualizando el reporte de directorios "
-            "en segundo plano. La ventana seguirá respondiendo."
+            "Iniciando la creación anual en segundo plano. "
+            "La ventana seguirá respondiendo."
         )
+        self.progress_detail_label.setText("Preparando la operación…")
+        self.progress_detail_label.setVisible(True)
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.setVisible(True)
 
         worker = StructureOrderApplyWorker(self.service, order, self)
         worker.order_succeeded.connect(self._on_annual_order_succeeded)
         worker.order_failed.connect(self._on_annual_order_failed)
+        worker.progress.connect(self._on_annual_order_progress)
         worker.finished.connect(self._on_annual_order_worker_finished)
         self._apply_worker = worker
         worker.start()
+
+    def _on_annual_order_progress(
+        self,
+        stage: str,
+        current: int,
+        total: int,
+        message: str,
+    ):
+        """Show the active stage and real scan progress without blocking the UI."""
+        stages = {
+            "prepare": "Etapa 1/6 · Validando la orden y el destino",
+            "folders": "Etapa 2/6 · Creando las carpetas del año",
+            "identity": "Etapa 3/6 · Generando la identidad anual",
+            "publish": "Etapa 4/6 · Publicando la estructura",
+            "report": "Etapa 5/6 · Actualizando el inventario de directorios",
+            "save": "Etapa 6/6 · Guardando el resultado de la orden",
+            "complete": "Operación completada",
+        }
+        self.status_label.setText(stages.get(stage, "Procesando la orden…"))
+        self.progress_detail_label.setText(message)
+
+        if total > 0:
+            safe_total = max(1, total)
+            self.progress_bar.setRange(0, safe_total)
+            self.progress_bar.setValue(max(0, min(current, safe_total)))
+            self.progress_bar.setFormat(f"%p%  ({current:,} / {safe_total:,})")
+        else:
+            # The report service is enumerating the initial year/folder plan.
+            # It switches to numeric progress as soon as the real total is known.
+            self.progress_bar.setRange(0, 0)
+            self.progress_bar.setFormat("Preparando…")
 
     def _on_annual_order_succeeded(self, result: dict):
         self.orders_applied = True
@@ -274,13 +341,13 @@ class StructureOrdersDialog(QDialog):
                 f"Detalle: {report_warning or 'Error no especificado'}"
             )
 
-        self.status_label.setText(status)
         QMessageBox.information(self, "Orden aplicada", message)
         self._reload_orders()
+        self.status_label.setText(status)
 
     def _on_annual_order_failed(self, message: str):
-        self.status_label.setText(
-            "No se pudo completar la orden anual. Comprueba el directorio 2027 "
+        failure_status = (
+            "No se pudo completar la orden anual. Comprueba el directorio de destino "
             "antes de intentar aplicarla de nuevo."
         )
         QMessageBox.critical(
@@ -293,10 +360,13 @@ class StructureOrdersDialog(QDialog):
             f"Detalle: {message}",
         )
         self._reload_orders()
+        self.status_label.setText(failure_status)
 
     def _on_annual_order_worker_finished(self):
         worker = self._apply_worker
         self._apply_worker = None
+        self.progress_bar.setVisible(False)
+        self.progress_detail_label.setVisible(False)
         self.refresh_button.setEnabled(True)
         self.close_button.setEnabled(True)
         self.apply_button.setEnabled(
