@@ -112,17 +112,19 @@ def test_thumbnail_worker_lists_only_the_current_directory(tmp_path):
     nested_image = nested / "ignored.png"
     assert image.save(str(nested_image))
 
-    worker = ImageThumbnailWorker(tmp_path, generation=3)
+    worker = ImageThumbnailWorker(tmp_path, generation=3, wait_for_ui=False)
     entries = []
     thumbnails = []
-    worker.item_found.connect(
-        lambda generation, path, is_directory: entries.append(
+    worker.entries_ready.connect(
+        lambda generation, values: entries.extend(
             (generation, Path(path), is_directory)
+            for path, is_directory in values
         )
     )
-    worker.thumbnail_found.connect(
-        lambda generation, path, image: thumbnails.append(
+    worker.thumbnails_ready.connect(
+        lambda generation, batch: thumbnails.extend(
             (generation, Path(path), image)
+            for path, image in batch
         )
     )
     worker.run()

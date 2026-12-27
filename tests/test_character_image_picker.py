@@ -7,6 +7,7 @@ from character_visor.image_picker import (
 )
 from character_visor.character_dialog import CharacterEditDialog
 from character_visor.image_picker_dialog import (
+    CharacterImagePickerDialog,
     ImageThumbnailWorker,
     _compare_picker_entries,
 )
