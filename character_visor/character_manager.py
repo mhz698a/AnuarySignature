@@ -175,6 +175,7 @@ class CharacterManager:
         for deprecated_field in ("position", "birthday", "age"):
             credential_data.pop(deprecated_field, None)
         credential_data.setdefault("secondary_color", "")
+        credential_data.setdefault("icon_snd_path", "")
         return {"character_data": credential_data}
 
     @staticmethod
@@ -312,6 +313,7 @@ class CharacterManager:
                                 char_data["icon_path"] = self._find_first_image(item)
 
                             char_data.setdefault("secondary_color", "")
+            char_data.setdefault("icon_snd_path", "")
 
                             # Guardar en el mismo archivo de credencial detectado.
                             if cancel_check and cancel_check():
@@ -334,6 +336,7 @@ class CharacterManager:
                                 "birthday": birthday,
                                 "age": age,
                                 "icon_path": icon_path,
+                                "icon_snd_path": "",
                                 "background_path": "",
                                 "type_underwear": [],
                                 "short_masked_alterego": "",
@@ -362,6 +365,7 @@ class CharacterManager:
                                 print(f"Error guardando JSON en personaje: {e}")
 
                         char_data.setdefault("secondary_color", "")
+            char_data.setdefault("icon_snd_path", "")
 
                         # Agregar a la lista para guardar en caché
                         characters_list.append(char_data)
@@ -451,6 +455,7 @@ class CharacterManager:
         refreshed["character_json_path"] = str(json_path)
         refreshed.pop("character_path", None)
         refreshed.setdefault("secondary_color", "")
+        refreshed.setdefault("icon_snd_path", "")
 
         year_key = str(year)
         year_characters = list(self._cache.get(year_key, []))

@@ -254,3 +254,28 @@ def test_picker_keeps_event_loop_responsive_while_populating_large_grid(tmp_path
         for current in tuple(dialog._workers):
             current.wait(3000)
         app.processEvents()
+
+
+
+def test_character_secondary_icon_picker_starts_in_the_character_folder(tmp_path):
+    character_folder = tmp_path / "2025" / "22. album" / "22. Demo"
+    character_folder.mkdir(parents=True)
+    selected_image = character_folder / "alternate.png"
+    selected_image.write_bytes(b"image")
+
+    class FakeDialog:
+        initial_character_path = character_folder
+        current_character_path = character_folder
+        txt_icon_snd_path = FakeLineEdit()
+
+        def _select_image_file(self, title, start_directory=None):
+            self.title = title
+            self.start_directory = start_directory
+            return selected_image
+
+    dialog = FakeDialog()
+    CharacterEditDialog.set_icon_snd_file(dialog)
+
+    assert dialog.title == "Elegir Icono Secundario"
+    assert dialog.start_directory == character_folder
+    assert dialog.txt_icon_snd_path.value == "alternate.png"

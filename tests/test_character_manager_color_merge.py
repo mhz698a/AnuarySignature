@@ -82,3 +82,27 @@ def test_cached_colors_are_not_applied_to_unrelated_characters(tmp_path):
     )
 
     assert cached is None
+
+
+
+def test_legacy_credential_serialization_adds_empty_secondary_icon():
+    payload = CharacterManager._credential_payload({
+        "year": 2025,
+        "name": "Demo",
+        "icon_path": "portrait.png",
+    })
+
+    assert payload["character_data"]["icon_path"] == "portrait.png"
+    assert payload["character_data"]["icon_snd_path"] == ""
+
+
+def test_credential_serialization_preserves_existing_secondary_icon():
+    payload = CharacterManager._credential_payload({
+        "year": 2025,
+        "name": "Demo",
+        "icon_path": "portrait.png",
+        "icon_snd_path": "alternate.png",
+    })
+
+    assert payload["character_data"]["icon_path"] == "portrait.png"
+    assert payload["character_data"]["icon_snd_path"] == "alternate.png"

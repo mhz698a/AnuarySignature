@@ -35,6 +35,7 @@ class CharacterEditDialog(QDialog):
         "name",
         "alterego",
         "icon_path",
+        "icon_snd_path",
         "background_path",
         "type_underwear",
         "short_masked_alterego",
@@ -48,6 +49,7 @@ class CharacterEditDialog(QDialog):
     def __init__(self, char_data, parent=None):
         super().__init__(parent)
         self.char_data = char_data.copy()  # Trabajar con una copia
+        self.char_data.setdefault("icon_snd_path", "")
         self.original_char_data = char_data
         self.saved = False
         self._raw_data_staged = False
@@ -185,10 +187,24 @@ class CharacterEditDialog(QDialog):
         btn_icon_layout.addWidget(self.btn_open_icon)
         scroll_layout.addLayout(btn_icon_layout, 3, 2)
 
-        # 5. Background Path (QLineEdit + Establecer + Abrir)
-        scroll_layout.addWidget(QLabel("Ruta Fondo (Background Path):"), 4, 0)
+        # 5. Secondary Icon Path (Icon Snd Path)
+        scroll_layout.addWidget(QLabel("Ruta Icono Secundario (Icon Snd Path):"), 4, 0)
+        self.txt_icon_snd_path = QLineEdit(self.char_data.get("icon_snd_path", ""))
+        scroll_layout.addWidget(self.txt_icon_snd_path, 4, 1)
+
+        btn_icon_snd_layout = QHBoxLayout()
+        self.btn_set_icon_snd = QPushButton("Establecer")
+        self.btn_set_icon_snd.clicked.connect(self.set_icon_snd_file)
+        self.btn_open_icon_snd = QPushButton("Abrir")
+        self.btn_open_icon_snd.clicked.connect(self.open_icon_snd_file)
+        btn_icon_snd_layout.addWidget(self.btn_set_icon_snd)
+        btn_icon_snd_layout.addWidget(self.btn_open_icon_snd)
+        scroll_layout.addLayout(btn_icon_snd_layout, 4, 2)
+
+        # 6. Background Path (QLineEdit + Establecer + Abrir)
+        scroll_layout.addWidget(QLabel("Ruta Fondo (Background Path):"), 5, 0)
         self.txt_bg_path = QLineEdit(self.char_data.get("background_path", ""))
-        scroll_layout.addWidget(self.txt_bg_path, 4, 1)
+        scroll_layout.addWidget(self.txt_bg_path, 5, 1)
 
         btn_bg_layout = QHBoxLayout()
         self.btn_set_bg = QPushButton("Establecer")
@@ -197,10 +213,10 @@ class CharacterEditDialog(QDialog):
         self.btn_open_bg.clicked.connect(self.open_bg_file)
         btn_bg_layout.addWidget(self.btn_set_bg)
         btn_bg_layout.addWidget(self.btn_open_bg)
-        scroll_layout.addLayout(btn_bg_layout, 4, 2)
+        scroll_layout.addLayout(btn_bg_layout, 5, 2)
 
-        # 6. Type Underwear (QListWidget with checkboxes & Editar lista button)
-        scroll_layout.addWidget(QLabel("Ropa Interior (Type Underwear):"), 5, 0)
+        # 7. Type Underwear (QListWidget with checkboxes & Editar lista button)
+        scroll_layout.addWidget(QLabel("Ropa Interior (Type Underwear):"), 6, 0)
 
         underwear_container = QWidget()
         underwear_layout = QVBoxLayout(underwear_container)
@@ -236,7 +252,7 @@ class CharacterEditDialog(QDialog):
         underwear_layout.addWidget(self.list_underwear)
         underwear_layout.addWidget(self.btn_edit_underwear_list, 0, Qt.AlignmentFlag.AlignLeft)
 
-        scroll_layout.addWidget(underwear_container, 5, 1, 1, 2)
+        scroll_layout.addWidget(underwear_container, 6, 1, 1, 2)
 
         # Parse current_underwear backward-compatibly
         current_underwear = self.char_data.get("type_underwear", [])
@@ -250,41 +266,41 @@ class CharacterEditDialog(QDialog):
         self.populate_underwear_list()
         self.list_underwear.itemChanged.connect(self.on_underwear_item_changed)
 
-        # 7. Short Masked Alterego
-        scroll_layout.addWidget(QLabel("Short Masked Alterego:"), 6, 0)
+        # 8. Short Masked Alterego
+        scroll_layout.addWidget(QLabel("Short Masked Alterego:"), 7, 0)
         self.txt_short_masked = QLineEdit(self.char_data.get("short_masked_alterego", ""))
-        scroll_layout.addWidget(self.txt_short_masked, 6, 1, 1, 2)
+        scroll_layout.addWidget(self.txt_short_masked, 7, 1, 1, 2)
 
-        # 8. Color Group
+        # 9. Color Group
         self.color_options = [
             "", "rojo", "azul", "verde", "amarillo", "dorado", "naranja", "morado",
             "rosa", "blanco", "negro", "gris", "marrón", "turquesa", "cian",
             "magenta", "arcoiris"
         ]
-        scroll_layout.addWidget(QLabel("Grupo Color (Color Group):"), 7, 0)
+        scroll_layout.addWidget(QLabel("Grupo Color (Color Group):"), 8, 0)
         self.cb_color_group = QComboBox()
         self.cb_color_group.addItems(self.color_options)
         current_color = self.char_data.get("color_group", "")
         self.cb_color_group.setCurrentText(current_color if current_color in self.color_options else "")
-        scroll_layout.addWidget(self.cb_color_group, 7, 1, 1, 2)
+        scroll_layout.addWidget(self.cb_color_group, 8, 1, 1, 2)
 
-        # 9. Secondary Color: comparte las opciones del grupo de color principal.
-        scroll_layout.addWidget(QLabel("Color Secundario (Secondary Color):"), 8, 0)
+        # 10. Secondary Color: comparte las opciones del grupo de color principal.
+        scroll_layout.addWidget(QLabel("Color Secundario (Secondary Color):"), 9, 0)
         self.cb_secondary_color = QComboBox()
         self.cb_secondary_color.addItems(self.color_options)
         current_secondary_color = self.char_data.get("secondary_color", "")
         self.cb_secondary_color.setCurrentText(
             current_secondary_color if current_secondary_color in self.color_options else ""
         )
-        scroll_layout.addWidget(self.cb_secondary_color, 8, 1, 1, 2)
+        scroll_layout.addWidget(self.cb_secondary_color, 9, 1, 1, 2)
 
-        # 10. Profession Group
-        scroll_layout.addWidget(QLabel("Grupo Profesión (Profession):"), 9, 0)
+        # 11. Profession Group
+        scroll_layout.addWidget(QLabel("Grupo Profesión (Profession):"), 10, 0)
         self.txt_profession = QLineEdit(self.char_data.get("profession_group", ""))
-        scroll_layout.addWidget(self.txt_profession, 9, 1, 1, 2)
+        scroll_layout.addWidget(self.txt_profession, 10, 1, 1, 2)
 
-        # 11. Time of Year
-        scroll_layout.addWidget(QLabel("Tiempo de Año (Time of Year):"), 10, 0)
+        # 12. Time of Year
+        scroll_layout.addWidget(QLabel("Tiempo de Año (Time of Year):"), 11, 0)
         self.cb_time_of_year = QComboBox()
         time_options = ["", "invierno", "primavera", "verano", "otoño"]
         self.cb_time_of_year.addItems(time_options)
@@ -293,7 +309,7 @@ class CharacterEditDialog(QDialog):
             self.cb_time_of_year.setCurrentText(current_time)
         else:
             self.cb_time_of_year.setCurrentIndex(0)
-        scroll_layout.addWidget(self.cb_time_of_year, 10, 1, 1, 2)
+        scroll_layout.addWidget(self.cb_time_of_year, 11, 1, 1, 2)
 
         scroll.setWidget(scroll_content)
 
@@ -483,16 +499,21 @@ class CharacterEditDialog(QDialog):
         )
         return selected_path
 
-    def set_icon_file(self):
-        selected_path = self._select_image_file(
-            "Elegir Icono",
-            start_directory=self.current_character_path,
+    @staticmethod
+    def _set_icon_image_path(dialog, title, target_field):
+        """Use the shared image picker and serialize paths relative to the character."""
+        selected_path = dialog._select_image_file(
+            title,
+            start_directory=dialog.current_character_path,
         )
         if selected_path is None:
             return
 
         relative_path = None
-        for char_path in (self.initial_character_path, Path(self.current_character_path)):
+        for char_path in (
+            dialog.initial_character_path,
+            Path(dialog.current_character_path),
+        ):
             try:
                 relative_path = selected_path.relative_to(char_path.resolve())
                 break
@@ -500,10 +521,20 @@ class CharacterEditDialog(QDialog):
                 continue
 
         if relative_path is not None:
-            self.txt_icon_path.setText(relative_path.as_posix())
+            target_field.setText(relative_path.as_posix())
         else:
             # Los recursos externos se guardan como rutas absolutas.
-            self.txt_icon_path.setText(str(selected_path))
+            target_field.setText(str(selected_path))
+
+    def set_icon_file(self):
+        CharacterEditDialog._set_icon_image_path(
+            self, "Elegir Icono", self.txt_icon_path
+        )
+
+    def set_icon_snd_file(self):
+        CharacterEditDialog._set_icon_image_path(
+            self, "Elegir Icono Secundario", self.txt_icon_snd_path
+        )
 
     def _open_file_cross_platform(self, path):
         import sys
@@ -545,6 +576,8 @@ class CharacterEditDialog(QDialog):
 
     def _apply_credential_data_to_form(self, credential_data):
         """Actualiza todos los controles del formulario con el JSON validado."""
+        credential_data = dict(credential_data)
+        credential_data.setdefault("icon_snd_path", "")
         runtime_data = credential_data.copy()
         for metadata_key in ("position", "birthday", "age"):
             if metadata_key in self.original_char_data:
@@ -560,6 +593,7 @@ class CharacterEditDialog(QDialog):
         self.txt_name.setText(credential_data["name"])
         self.txt_alterego.setText(credential_data["alterego"])
         self.txt_icon_path.setText(credential_data["icon_path"])
+        self.txt_icon_snd_path.setText(credential_data["icon_snd_path"])
         self.txt_bg_path.setText(credential_data["background_path"])
         self.txt_short_masked.setText(credential_data["short_masked_alterego"])
         self.txt_profession.setText(credential_data["profession_group"])
@@ -624,6 +658,8 @@ class CharacterEditDialog(QDialog):
             for deprecated_field in ("position", "birthday", "age", "character_path"):
                 credential_data.pop(deprecated_field, None)
 
+            # Credenciales anteriores al icono secundario siguen siendo válidas.
+            credential_data.setdefault("icon_snd_path", "")
             missing_keys = self.FORM_CREDENTIAL_KEYS - set(credential_data)
             unknown_keys = set(credential_data) - self.FORM_CREDENTIAL_KEYS
             extra_root_keys = set(raw_data) - {"character_data"}
@@ -731,13 +767,24 @@ class CharacterEditDialog(QDialog):
             # Los recursos externos deben conservar su ruta absoluta.
             return str(asset_path.resolve())
 
-    def open_icon_file(self):
-        icon_path = self.txt_icon_path.text().strip()
-        full_path = self._resolve_asset_path(icon_path) if icon_path else Path()
+    @staticmethod
+    def _open_icon_image_path(dialog, target_field):
+        raw_path = target_field.text().strip()
+        full_path = dialog._resolve_asset_path(raw_path) if raw_path else Path()
         if full_path.is_file():
-            self._open_file_cross_platform(str(full_path.resolve()))
+            dialog._open_file_cross_platform(str(full_path.resolve()))
         else:
-            QMessageBox.warning(self, "Advertencia", f"El archivo no existe:\n{full_path}")
+            QMessageBox.warning(
+                dialog,
+                "Advertencia",
+                f"El archivo no existe:\n{full_path}",
+            )
+
+    def open_icon_file(self):
+        CharacterEditDialog._open_icon_image_path(self, self.txt_icon_path)
+
+    def open_icon_snd_file(self):
+        CharacterEditDialog._open_icon_image_path(self, self.txt_icon_snd_path)
 
     def set_bg_file(self):
         selected_path = self._select_image_file(
@@ -813,6 +860,7 @@ class CharacterEditDialog(QDialog):
                 "name": new_name,
                 "alterego": self.txt_alterego.text().strip(),
                 "icon_path": self._serialize_asset_path(self.txt_icon_path.text()),
+                "icon_snd_path": self._serialize_asset_path(self.txt_icon_snd_path.text()),
                 "background_path": self._serialize_asset_path(self.txt_bg_path.text()),
                 "type_underwear": self.selected_underwear,
                 "short_masked_alterego": self.txt_short_masked.text().strip(),
