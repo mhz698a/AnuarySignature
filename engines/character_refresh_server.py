@@ -201,8 +201,11 @@ class CharacterRefreshServer(QObject):
             raise ValueError("El JSON no contiene character_data.")
 
         character_data = dict(payload["character_data"])
-        raw_icon = str(character_data.get("icon_path") or "").strip()
-        requested_icon = request.get("icon_path")
+        icon_field = str(request.get("icon_field") or "icon_path").strip()
+        if icon_field not in {"icon_path", "icon_snd_path"}:
+            raise ValueError("El campo de icono solicitado no está permitido.")
+        raw_icon = str(character_data.get(icon_field) or "").strip()
+        requested_icon = request.get("icon_value", request.get("icon_path"))
         icon_path: Path | None = None
         if raw_icon:
             icon_candidate = Path(raw_icon).expanduser()
@@ -213,19 +216,19 @@ class CharacterRefreshServer(QObject):
                 )
             if not self._is_plain_file(icon_candidate):
                 raise ValueError(
-                    "La ruta del icono no es válida o no corresponde a un archivo regular."
+                    f"La ruta de {icon_field} no es válida o no corresponde a un archivo regular."
                 )
             icon_path = icon_candidate.resolve(strict=True)
             if (
                 (is_relative_icon and not self._within(icon_path, folder.resolve()))
                 or icon_path.suffix.lower() not in self.IMAGE_EXTENSIONS
             ):
-                raise ValueError("La ruta o el formato de la imagen no son válidos.")
+                raise ValueError(f"La ruta o el formato de la imagen de {icon_field} no son válidos.")
 
         if requested_icon is not None:
             requested_value = str(requested_icon or "").strip()
             if requested_value != raw_icon:
-                raise ValueError("icon_path no coincide con el valor guardado en la credencial.")
+                raise ValueError(f"{icon_field} no coincide con el valor guardado en la credencial.")
 
         expected_folder = request.get("folder_name")
         if expected_folder is not None and str(expected_folder) != folder.name:
@@ -238,6 +241,7 @@ class CharacterRefreshServer(QObject):
         return credential, payload, {
             "year": year,
             "folder_name": folder.name,
+            "icon_field": icon_field,
             "icon_path": str(icon_path) if icon_path else "",
             "name": str(character_data.get("name") or ""),
             "alterego": str(character_data.get("alterego") or ""),
@@ -298,7 +302,10 @@ class CharacterRefreshServer(QObject):
             warnings = [str(item) for item in (result.get("warnings") or [])]
             icon_warnings = [
                 warning for warning in warnings
-                if "icon_path" in warning.casefold()
+                if any(
+                    field_name in warning.casefold()
+                    for field_name in ("icon_path", "icon_snd_path")
+                )
             ]
             if icon_warnings:
                 self._reply(socket, {

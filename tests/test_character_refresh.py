@@ -56,6 +56,71 @@ def test_character_refresh_server_accepts_current_relative_icon(tmp_path):
     assert metadata["icon_path"] == str(image.resolve())
 
 
+def test_character_refresh_server_validates_secondary_icon_field(tmp_path):
+    folder, credential, _image = _character_paths(tmp_path)
+    secondary_image = folder / "assets" / "secondary.png"
+    secondary_image.write_bytes(b"secondary-image")
+    payload = json.loads(credential.read_text(encoding="utf-8"))
+    payload["character_data"]["icon_snd_path"] = "assets/secondary.png"
+    credential.write_text(json.dumps(payload), encoding="utf-8")
+    server = CharacterRefreshServer(FakeWindow(tmp_path))
+
+    _validated, _payload, metadata = server._validate_request({
+        "cmd": "refresh_character",
+        "credential_path": str(credential),
+        "icon_field": "icon_snd_path",
+        "icon_value": "assets/secondary.png",
+        "folder_name": folder.name,
+        "year": 2025,
+    })
+
+    assert metadata["icon_field"] == "icon_snd_path"
+    assert metadata["icon_path"] == str(secondary_image.resolve())
+
+
+def test_character_refresh_server_rejects_secondary_icon_outside_character_folder(tmp_path):
+    folder, credential, _image = _character_paths(tmp_path)
+    outside = tmp_path / "outside-second.png"
+    outside.write_bytes(b"outside")
+    payload = json.loads(credential.read_text(encoding="utf-8"))
+    payload["character_data"]["icon_snd_path"] = "../outside-second.png"
+    credential.write_text(json.dumps(payload), encoding="utf-8")
+    server = CharacterRefreshServer(FakeWindow(tmp_path))
+
+    try:
+        server._validate_request({
+            "cmd": "refresh_character",
+            "credential_path": str(credential),
+            "icon_field": "icon_snd_path",
+            "icon_value": "../outside-second.png",
+            "folder_name": folder.name,
+            "year": 2025,
+        })
+    except ValueError as error:
+        assert "ruta" in str(error).lower() or "carpeta" in str(error).lower()
+    else:
+        raise AssertionError("A secondary icon outside the character folder must be rejected")
+
+
+def test_character_refresh_server_rejects_unknown_icon_field(tmp_path):
+    folder, credential, _image = _character_paths(tmp_path)
+    server = CharacterRefreshServer(FakeWindow(tmp_path))
+
+    try:
+        server._validate_request({
+            "cmd": "refresh_character",
+            "credential_path": str(credential),
+            "icon_field": "background_path",
+            "icon_value": "",
+            "folder_name": folder.name,
+            "year": 2025,
+        })
+    except ValueError as error:
+        assert "campo de icono" in str(error).lower()
+    else:
+        raise AssertionError("An unsupported credential field must be rejected")
+
+
 def test_character_refresh_server_rejects_relative_icon_outside_character_folder(tmp_path):
     folder, credential, _image = _character_paths(tmp_path)
     outside = tmp_path / "outside.png"
