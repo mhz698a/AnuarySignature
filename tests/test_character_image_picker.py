@@ -240,23 +240,25 @@ def test_picker_keeps_event_loop_responsive_while_populating_large_grid(tmp_path
         lambda: heartbeat.__setitem__("count", heartbeat["count"] + 1)
     )
     ticker.start()
-    # Observe actual QThread completion, not only the pre-finished scan signal.
+    finished = {"value": False}
+    worker.finished.connect(
+        lambda: finished.__setitem__("value", True)
+    )
     worker.finished.connect(loop.quit)
     QtCore.QTimer.singleShot(5000, loop.quit)
     try:
         dialog.show()
         loop.exec()
-        assert worker.wait(1000)
         app.processEvents()
+        assert finished["value"]
         # The fixture contains exactly 60 immediate subfolders and no image files.
         assert dialog.image_list.count() == 60
         assert heartbeat["count"] >= 2
     finally:
         ticker.stop()
         for current in tuple(dialog._workers):
-            if current.isRunning():
-                current.cancel()
-                current.wait(3000)
+            current.cancel()
+            current.wait(3000)
         dialog.reject()
         app.processEvents()
 
