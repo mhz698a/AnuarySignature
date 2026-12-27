@@ -280,6 +280,7 @@ class CharacterCredentialBackupService:
 
         for field_name, slot in (
             ("icon_path", "icon"),
+            ("icon_snd_path", "icon_snd"),
             ("background_path", "background"),
         ):
             raw_asset = str(character.get(field_name) or "").strip()
