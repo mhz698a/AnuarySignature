@@ -97,6 +97,17 @@ class CharacterCredentialBackupService:
                 )
         else:
             resolved = candidate.resolve()
+        try:
+            candidate.lstat()
+        except FileNotFoundError:
+            # A configured asset may disappear after a previous successful backup.
+            # Keep its previous archived copy and report the missing source.
+            return None
+        except OSError as error:
+            raise CharacterCredentialBackupError(
+                f"No se pudo inspeccionar la imagen seleccionada: {error}"
+            ) from error
+
         if not self._is_plain_file(candidate):
             raise CharacterCredentialBackupError(
                 "La imagen seleccionada debe ser un archivo regular, no un enlace simbólico."
@@ -296,6 +307,10 @@ class CharacterCredentialBackupService:
                 continue
             source_asset = self._resolve_asset(raw_asset, credential_path)
             if source_asset is None:
+                missing_name = Path(raw_asset).name or raw_asset
+                asset_warnings.append(
+                    f"{field_name}: La imagen seleccionada no existe: {missing_name}"
+                )
                 continue
             try:
                 asset_record = self._copy_asset(source_asset, backup_dir, slot)
