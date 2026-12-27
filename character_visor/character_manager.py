@@ -313,7 +313,7 @@ class CharacterManager:
                                 char_data["icon_path"] = self._find_first_image(item)
 
                             char_data.setdefault("secondary_color", "")
-            char_data.setdefault("icon_snd_path", "")
+                            char_data.setdefault("icon_snd_path", "")
 
                             # Guardar en el mismo archivo de credencial detectado.
                             if cancel_check and cancel_check():
@@ -365,7 +365,7 @@ class CharacterManager:
                                 print(f"Error guardando JSON en personaje: {e}")
 
                         char_data.setdefault("secondary_color", "")
-            char_data.setdefault("icon_snd_path", "")
+                        char_data.setdefault("icon_snd_path", "")
 
                         # Agregar a la lista para guardar en caché
                         characters_list.append(char_data)
