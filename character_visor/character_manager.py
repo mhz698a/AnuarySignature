@@ -24,6 +24,7 @@ class CharacterManager:
         self.cache_path = Path(cache_path) if cache_path else get_structure_file("characters_cache.json")
         self.infrastructure_path = Path(infrastructure_path) if infrastructure_path else get_structure_file("infrastructure.json")
         self._cache = {}
+        self.display_icon_field = "icon_path"
         self.load_cache_file()
 
     def get_first_infrastructure_year(self) -> int:

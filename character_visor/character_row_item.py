@@ -41,9 +41,12 @@ def load_icon_thumbnail(image_path, size=ICON_THUMBNAIL_SIZE):
     )
 
 
-def resolve_character_icon_path(char_data):
-    """Resuelve el archivo de imagen tomando el JSON del personaje como referencia."""
-    icon_path = str(char_data.get("icon_path", "")).strip()
+def resolve_character_icon_path(char_data, icon_field="icon_path"):
+    """Resolve one explicit character icon field against its credential JSON."""
+    if icon_field not in {"icon_path", "icon_snd_path"}:
+        raise ValueError(f"Campo de icono de personaje no admitido: {icon_field}")
+
+    icon_path = str(char_data.get(icon_field, "")).strip()
     if not icon_path:
         return ""
 
@@ -78,7 +81,12 @@ class CharacterIconItem(QGraphicsItem):
         self.position = char_data.get("position", 1)
         self.name = char_data.get("name", "")
         self.alterego = char_data.get("alterego", "")
-        self.icon_path = char_data.get("icon_path", "")
+        self.icon_field = (
+            "icon_snd_path"
+            if getattr(character_manager, "display_icon_field", "icon_path") == "icon_snd_path"
+            else "icon_path"
+        )
+        self.icon_path = char_data.get(self.icon_field, "")
         self.character_json_path = char_data.get("character_json_path", "")
 
         # Formatear el Tooltip (requisito 5): "{name} - {alterego}"
@@ -95,7 +103,7 @@ class CharacterIconItem(QGraphicsItem):
         self.position = char_data.get("position", 1)
         self.name = char_data.get("name", "")
         self.alterego = char_data.get("alterego", "")
-        self.icon_path = char_data.get("icon_path", "")
+        self.icon_path = char_data.get(self.icon_field, "")
         self.character_json_path = char_data.get("character_json_path", "")
 
         formatted_name = self.name.replace("_", " ").strip().title()
@@ -111,7 +119,10 @@ class CharacterIconItem(QGraphicsItem):
 
     def load_pixmap(self):
         self.pixmap = None
-        full_img_path = resolve_character_icon_path(self.char_data)
+        full_img_path = resolve_character_icon_path(
+            self.char_data,
+            self.icon_field,
+        )
         if not full_img_path:
             return
 
@@ -262,7 +273,10 @@ class CharacterIconItem(QGraphicsItem):
 
         old_name = self.name
         old_character_json_path = self.character_json_path
-        old_img_path = resolve_character_icon_path(self.char_data)
+        old_img_paths = {
+            resolve_character_icon_path(self.char_data, icon_field)
+            for icon_field in ("icon_path", "icon_snd_path")
+        }
 
         dialog = CharacterEditDialog(self.char_data, parent=view)
         if view is not None:
@@ -278,9 +292,14 @@ class CharacterIconItem(QGraphicsItem):
             self.char_data.clear()
             self.char_data.update(new_data)
 
-            if old_img_path:
-                PIXMAP_CACHE.pop(old_img_path, None)
-                IMAGE_CACHE.pop(old_img_path, None)
+            new_img_paths = {
+                resolve_character_icon_path(new_data, icon_field)
+                for icon_field in ("icon_path", "icon_snd_path")
+            }
+            for image_path in old_img_paths | new_img_paths:
+                if image_path:
+                    PIXMAP_CACHE.pop(image_path, None)
+                    IMAGE_CACHE.pop(image_path, None)
 
             self.update_tooltip_and_attributes(new_data)
             self.load_pixmap()

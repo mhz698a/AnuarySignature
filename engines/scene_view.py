@@ -11,7 +11,9 @@ from PyQt6.QtWidgets import (
     QMenuBar, QMenu, QSlider, QMessageBox, QFileDialog, QLabel
 )
 from PyQt6.QtCore import Qt, QSettings, QByteArray, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QPainter, QShortcut, QKeySequence
+from PyQt6.QtGui import (
+    QBrush, QColor, QPainter, QShortcut, QKeySequence, QActionGroup
+)
 
 from const import APP_NAME
 from domain_visor.theme import Theme
@@ -210,6 +212,12 @@ class VasculumApp(QMainWindow):
 
     def init_ui(self):
         self.character_manager = CharacterManager(base_path=self.dependent_path)
+        self.character_icon_display_field = self._normalize_character_icon_display_field(
+            self.settings.value("character_icon_display_field", "icon_path")
+        )
+        self.character_manager.display_icon_field = (
+            self.character_icon_display_field
+        )
         # Sincronizar el gestor de personajes a nivel de YearItem
         YearItem._char_manager = self.character_manager
 
@@ -454,6 +462,36 @@ class VasculumApp(QMainWindow):
         self.galleryanuary_access_action.triggered.connect(
             self.define_galleryanuary_access
         )
+
+        settings_menu.addSeparator()
+        self.character_icon_display_menu = settings_menu.addMenu(
+            "Icono de personajes"
+        )
+        self.character_icon_display_group = QActionGroup(self)
+        self.character_icon_display_group.setExclusive(True)
+
+        self.character_icon_alterego_action = self.character_icon_display_menu.addAction(
+            "Alterego"
+        )
+        self.character_icon_alterego_action.setCheckable(True)
+        self.character_icon_display_group.addAction(
+            self.character_icon_alterego_action
+        )
+        self.character_icon_alterego_action.triggered.connect(
+            lambda *_: self.set_character_icon_display_field("icon_path")
+        )
+
+        self.character_icon_second_action = self.character_icon_display_menu.addAction(
+            "Second"
+        )
+        self.character_icon_second_action.setCheckable(True)
+        self.character_icon_display_group.addAction(
+            self.character_icon_second_action
+        )
+        self.character_icon_second_action.triggered.connect(
+            lambda *_: self.set_character_icon_display_field("icon_snd_path")
+        )
+        self._update_character_icon_display_actions()
 
         tools_menu = self.menu_bar.addMenu("Herramientas")
         self.write_note_action = tools_menu.addAction("Escribir una nota")
@@ -970,6 +1008,47 @@ class VasculumApp(QMainWindow):
 
     def update_zoom_percentage(self, zoom_factor):
         self.zoom_percentage_label.setText(f"{zoom_factor:.0%}")
+
+    @staticmethod
+    def _normalize_character_icon_display_field(value):
+        """Restrict the persisted display mode to the two credential icon fields."""
+        return (
+            "icon_snd_path"
+            if str(value or "").strip() == "icon_snd_path"
+            else "icon_path"
+        )
+
+    def _update_character_icon_display_actions(self):
+        field_name = self.character_icon_display_field
+        self.character_icon_alterego_action.setChecked(field_name == "icon_path")
+        self.character_icon_second_action.setChecked(
+            field_name == "icon_snd_path"
+        )
+
+    def set_character_icon_display_field(self, field_name):
+        """Persist the chosen character icon and rebuild the infrastructure view."""
+        normalized_field = self._normalize_character_icon_display_field(field_name)
+        if normalized_field == self.character_icon_display_field:
+            self._update_character_icon_display_actions()
+            return
+
+        self.character_icon_display_field = normalized_field
+        self.settings.setValue(
+            "character_icon_display_field",
+            self.character_icon_display_field,
+        )
+        self.character_manager.display_icon_field = (
+            self.character_icon_display_field
+        )
+        self._update_character_icon_display_actions()
+        self.trigger_render()
+        mode_label = (
+            "Second" if normalized_field == "icon_snd_path" else "Alterego"
+        )
+        self.show_status_message(
+            f"Icono de personajes cambiado a {mode_label}.",
+            3500,
+        )
 
     def show_status_message(self, message, timeout_ms=5000):
         """Muestra mensajes temporales en la barra de estado."""
