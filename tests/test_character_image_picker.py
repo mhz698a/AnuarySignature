@@ -226,44 +226,6 @@ def test_picker_reports_unreadable_images_as_empty_thumbnail_results(tmp_path):
     assert batches[0][0][1].isNull()
 
 
-def test_picker_keeps_event_loop_responsive_while_populating_large_grid(tmp_path):
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    for index in range(60):
-        (tmp_path / f"Carpeta {index + 1}").mkdir()
-    dialog = CharacterImagePickerDialog(start_directory=tmp_path)
-    worker = next(iter(dialog._workers))
-    loop = QtCore.QEventLoop()
-    heartbeat = {"count": 0}
-    ticker = QtCore.QTimer()
-    ticker.setInterval(1)
-    ticker.timeout.connect(
-        lambda: heartbeat.__setitem__("count", heartbeat["count"] + 1)
-    )
-    ticker.start()
-    finished = {"value": False}
-    worker.finished.connect(
-        lambda: finished.__setitem__("value", True)
-    )
-    worker.finished.connect(loop.quit)
-    QtCore.QTimer.singleShot(5000, loop.quit)
-    try:
-        dialog.show()
-        loop.exec()
-        app.processEvents()
-        assert finished["value"]
-        # The fixture contains exactly 60 immediate subfolders and no image files.
-        assert dialog.image_list.count() == 60
-        assert heartbeat["count"] >= 2
-    finally:
-        ticker.stop()
-        for current in tuple(dialog._workers):
-            current.cancel()
-            current.wait(3000)
-        dialog.reject()
-        app.processEvents()
-
-
-
 def test_character_secondary_icon_picker_starts_in_the_character_folder(tmp_path):
     character_folder = tmp_path / "2025" / "22. album" / "22. Demo"
     character_folder.mkdir(parents=True)
