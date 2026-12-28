@@ -25,6 +25,18 @@ class TierListProjectStore:
         return root / "AnuarySignature" / "Tierlists"
 
     @classmethod
+    def assets_directory(cls, project_id: str) -> Path:
+        """Return the managed asset folder shared by all saves of this project."""
+        safe_id = "".join(
+            character
+            for character in str(project_id)
+            if character.isalnum() or character in ("-", "_")
+        )
+        if not safe_id:
+            raise ValueError("El proyecto no tiene un identificador válido.")
+        return cls.default_directory() / "assets" / safe_id
+
+    @classmethod
     def default_project_path(cls, title: str = "Tierlist") -> Path:
         safe_name = "".join(
             character
