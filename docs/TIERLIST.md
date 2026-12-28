@@ -44,3 +44,7 @@ Each row has a fixed-width editable header, color selector, optional header imag
 - **Vaciar banco** removes all project elements in one confirmed action, including elements that have already been moved into tiers. Tier rows themselves remain.
 - Image cards use complete, wrapped labels. The **Etiquetas de imágenes** toolbar checkbox hides or shows the names under imported images and character icons without affecting the underlying item data.
 - Year and text cards display their actual value prominently in the center, with the small **AÑO** or **TEXTO** kind label at the bottom.
+
+- Import actions are grouped in a dedicated bottom toolbar; project actions remain in the top toolbar.
+- Tierlist opens as a parentless top-level window with its own taskbar button and starts maximized.
+- The title/description panel and right bank dock visibility are saved immediately in the shared AnuarySignature QSettings store (`etudetools/year_struct_vasculum`) and restored on the next open.

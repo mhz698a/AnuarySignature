@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
-from PyQt6.QtCore import Qt, QThreadPool
+from PyQt6.QtCore import Qt, QThreadPool, QSettings
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QDialog,
@@ -40,8 +40,9 @@ from .character_import import CharacterResourceScanTask
 class TierListWindow(QMainWindow):
     """A reusable, non-modal Tierlist tool hosted by AnuarySignature."""
 
-    def __init__(self, character_manager=None, parent=None):
-        super().__init__(parent, Qt.WindowType.Window)
+    def __init__(self, character_manager=None):
+        # A parentless Qt.Window receives its own Windows taskbar entry.
+        super().__init__(None, Qt.WindowType.Window)
         self.character_manager = character_manager
         self.project = TierListProject.create_default()
         self.current_path: Path | None = None
@@ -53,10 +54,22 @@ class TierListWindow(QMainWindow):
         self._character_scan_project_id = ""
         self._character_scan_icon_field = ""
         self._show_image_labels = True
+        self.settings = QSettings("etudetools", "year_struct_vasculum")
+        self._metadata_panel_visible = self.settings.value(
+            "tierlist/metadata_panel_visible",
+            True,
+            type=bool,
+        )
+        self._bank_dock_visible = self.settings.value(
+            "tierlist/bank_dock_visible",
+            True,
+            type=bool,
+        )
 
         self.setWindowTitle("Tierlist — AnuarySignature")
         self.setMinimumSize(980, 680)
         self.resize(1180, 820)
+        self.setWindowState(self.windowState() | Qt.WindowState.WindowMaximized)
         self.setStyleSheet("""
             QMainWindow, QWidget#tierlistCentral {
                 background: #1e1e1e;
@@ -101,9 +114,11 @@ class TierListWindow(QMainWindow):
         root.setSpacing(8)
 
         toolbar = QToolBar("Tierlist")
+        toolbar.setObjectName("tierlistMainToolbar")
         toolbar.setMovable(False)
         toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        self.addToolBar(toolbar)
+        self.main_toolbar = toolbar
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, toolbar)
 
         actions = [
             ("Nuevo", self.new_project),
@@ -111,15 +126,7 @@ class TierListWindow(QMainWindow):
             ("Guardar", self.save_project),
             ("Guardar como", self.save_project_as),
             ("Añadir nivel", lambda: self._add_row_at(None)),
-            ("Añadir texto", self.add_text_items),
             ("Vaciar banco", self.clear_bank),
-            ("Años", self.add_years),
-            ("Iconos primarios", lambda: self.add_characters("icon_path")),
-            ("Iconos secundarios", lambda: self.add_characters("icon_snd_path")),
-            ("Dominios", lambda: self.add_infrastructure_resources("domain")),
-            ("Superdominios", lambda: self.add_infrastructure_resources("superdomain")),
-            ("Importar imágenes", self.import_images),
-            ("Imagen desde URL", self.add_image_from_url),
             ("Exportar PNG", self.export_png),
         ]
         for label, callback in actions:
@@ -149,8 +156,10 @@ class TierListWindow(QMainWindow):
 
         metadata_toggle = toolbar.addAction("Título y descripción")
         metadata_toggle.setCheckable(True)
-        metadata_toggle.setChecked(True)
-        metadata_toggle.toggled.connect(self.metadata_panel.setVisible)
+        metadata_toggle.setChecked(self._metadata_panel_visible)
+        self.metadata_panel.setVisible(self._metadata_panel_visible)
+        metadata_toggle.toggled.connect(self._set_metadata_panel_visible)
+        self.metadata_toggle_action = metadata_toggle
 
         root.addWidget(QLabel("Niveles"))
         self.tiers_scroll = QScrollArea()
@@ -214,9 +223,12 @@ class TierListWindow(QMainWindow):
             [350],
             Qt.Orientation.Horizontal,
         )
+        self.bank_dock.setVisible(self._bank_dock_visible)
         bank_toggle = self.bank_dock.toggleViewAction()
         bank_toggle.setText("Banco")
         toolbar.addAction(bank_toggle)
+        bank_toggle.toggled.connect(self._save_bank_dock_visibility)
+        self.bank_toggle_action = bank_toggle
 
         self.image_labels_checkbox = QCheckBox("Etiquetas de imágenes")
         self.image_labels_checkbox.setToolTip(
@@ -227,6 +239,48 @@ class TierListWindow(QMainWindow):
             self._set_image_labels_visible
         )
         toolbar.addWidget(self.image_labels_checkbox)
+
+        import_toolbar = QToolBar("Importación")
+        import_toolbar.setObjectName("tierlistImportToolbar")
+        import_toolbar.setMovable(False)
+        import_toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.import_toolbar = import_toolbar
+        import_actions = [
+            ("Añadir texto", self.add_text_items),
+            ("Años", self.add_years),
+            ("Iconos primarios", lambda: self.add_characters("icon_path")),
+            ("Iconos secundarios", lambda: self.add_characters("icon_snd_path")),
+            ("Dominios", lambda: self.add_infrastructure_resources("domain")),
+            ("Superdominios", lambda: self.add_infrastructure_resources("superdomain")),
+            ("Importar imágenes", self.import_images),
+            ("Imagen desde URL", self.add_image_from_url),
+        ]
+        for label, callback in import_actions:
+            action = import_toolbar.addAction(label)
+            action.triggered.connect(
+                lambda _checked=False, cb=callback: cb()
+            )
+        self.addToolBar(
+            Qt.ToolBarArea.BottomToolBarArea,
+            import_toolbar,
+        )
+
+    def _set_metadata_panel_visible(self, visible: bool) -> None:
+        visible = bool(visible)
+        self.metadata_panel.setVisible(visible)
+        self.settings.setValue(
+            "tierlist/metadata_panel_visible",
+            visible,
+        )
+        self.settings.sync()
+
+    def _save_bank_dock_visibility(self, visible: bool) -> None:
+        self._bank_dock_visible = bool(visible)
+        self.settings.setValue(
+            "tierlist/bank_dock_visible",
+            self._bank_dock_visible,
+        )
+        self.settings.sync()
 
     def _set_image_labels_visible(self, visible: bool) -> None:
         visible = bool(visible)

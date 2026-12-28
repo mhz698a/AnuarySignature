@@ -2,6 +2,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from PyQt6.QtCore import Qt, QSettings
 from PyQt6.QtWidgets import QApplication, QToolBar, QMessageBox
 
 from tierlist.models import TierItem
@@ -225,3 +226,85 @@ def test_toolbar_checkbox_rebuilds_cards_without_image_labels(qapp):
 
     window.dirty = False
     window.close()
+
+
+
+def test_import_actions_are_in_a_bottom_toolbar_and_window_is_top_level(qapp):
+    window = TierListWindow()
+    assert window.parent() is None
+    assert window.main_toolbar is not window.import_toolbar
+    assert window.toolBarArea(window.main_toolbar) == Qt.ToolBarArea.TopToolBarArea
+    assert window.toolBarArea(window.import_toolbar) == Qt.ToolBarArea.BottomToolBarArea
+
+    import_action_names = {
+        action.text() for action in window.import_toolbar.actions()
+    }
+    assert {
+        "Añadir texto",
+        "Años",
+        "Iconos primarios",
+        "Iconos secundarios",
+        "Dominios",
+        "Superdominios",
+        "Importar imágenes",
+        "Imagen desde URL",
+    }.issubset(import_action_names)
+
+    top_action_names = {
+        action.text() for action in window.main_toolbar.actions()
+    }
+    assert "Importar imágenes" not in top_action_names
+    assert "Iconos primarios" not in top_action_names
+
+    window.showMaximized()
+    qapp.processEvents()
+    assert window.isMaximized()
+    window.dirty = False
+    window.close()
+
+
+def test_metadata_and_bank_visibility_are_saved_and_restored(qapp):
+    settings = QSettings("etudetools", "year_struct_vasculum")
+    metadata_key = "tierlist/metadata_panel_visible"
+    bank_key = "tierlist/bank_dock_visible"
+    previous_metadata = settings.value(metadata_key, None)
+    previous_bank = settings.value(bank_key, None)
+
+    try:
+        settings.setValue(metadata_key, True)
+        settings.setValue(bank_key, True)
+        settings.sync()
+
+        first = TierListWindow()
+        first.show()
+        qapp.processEvents()
+        first.metadata_toggle_action.setChecked(False)
+        first.bank_dock.close()
+        qapp.processEvents()
+
+        assert settings.value(metadata_key, True, type=bool) is False
+        assert settings.value(bank_key, True, type=bool) is False
+        first.dirty = False
+        first.close()
+
+        second = TierListWindow()
+        assert second.metadata_panel.isHidden()
+        assert second.bank_dock.isHidden()
+
+        second.metadata_toggle_action.setChecked(True)
+        second.bank_toggle_action.trigger()
+        qapp.processEvents()
+        assert settings.value(metadata_key, False, type=bool) is True
+        assert settings.value(bank_key, False, type=bool) is True
+        second.dirty = False
+        second.close()
+    finally:
+        if previous_metadata is None:
+            settings.remove(metadata_key)
+        else:
+            settings.setValue(metadata_key, previous_metadata)
+        if previous_bank is None:
+            settings.remove(bank_key)
+        else:
+            settings.setValue(bank_key, previous_bank)
+        settings.sync()

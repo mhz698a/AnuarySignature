@@ -759,14 +759,14 @@ class VasculumApp(QMainWindow):
         )
 
     def open_tierlist(self):
-        """Open the integrated Tierlist tool as a reusable independent window."""
+        """Open Tierlist as a maximized top-level window with its own taskbar entry."""
         current = getattr(self, "_tierlist_window", None)
         if current is not None:
             try:
-                if current.isVisible():
-                    current.raise_()
-                    current.activateWindow()
-                    return
+                current.showMaximized()
+                current.raise_()
+                current.activateWindow()
+                return
             except RuntimeError:
                 self._tierlist_window = None
 
@@ -774,14 +774,13 @@ class VasculumApp(QMainWindow):
 
         window = TierListWindow(
             character_manager=self.character_manager,
-            parent=self,
         )
         window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         window.destroyed.connect(
             lambda *_: setattr(self, "_tierlist_window", None)
         )
         self._tierlist_window = window
-        window.show()
+        window.showMaximized()
         window.raise_()
         window.activateWindow()
 
