@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from PyQt6.QtCore import Qt, QThreadPool
-from PyQt6.QtGui import QColor
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QDialog,
     QFileDialog,
@@ -25,6 +25,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
     QColorDialog,
+    QCheckBox,
 )
 
 from .models import TierItem, TierListProject
@@ -303,6 +304,7 @@ class TierListWindow(QMainWindow):
 
     def _render_project(self) -> None:
         self._clear_layout(self.tiers_layout)
+        self._tier_row_widgets = []
         for index, row in enumerate(self.project.rows):
             cards = [
                 TierItemCard(
@@ -327,6 +329,7 @@ class TierListWindow(QMainWindow):
             widget.clear_requested.connect(self._clear_row)
             widget.remove_requested.connect(self._remove_row)
             widget.drop_area.item_dropped.connect(self._on_item_dropped)
+            self._tier_row_widgets.append(widget)
             self.tiers_layout.addWidget(widget)
         self.tiers_layout.addStretch(1)
 
@@ -811,11 +814,134 @@ class TierListWindow(QMainWindow):
         )
 
     def export_png(self) -> None:
-        QMessageBox.information(
+        """Capture only the tier rows and optionally save or copy the image."""
+        self.project.title = self.title_edit.text().strip() or "Tierlist"
+        self.project.description = self.description_edit.toPlainText()
+
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Exportar Tierlist")
+        dialog.setText("La exportación incluirá el título, la descripción y los niveles.")
+        include_controls = QCheckBox("Incluir controles de edición")
+        include_controls.setChecked(False)
+        dialog.setCheckBox(include_controls)
+        save_button = dialog.addButton(
+            "Guardar PNG",
+            QMessageBox.ButtonRole.AcceptRole,
+        )
+        copy_button = dialog.addButton(
+            "Copiar al portapapeles",
+            QMessageBox.ButtonRole.ActionRole,
+        )
+        dialog.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
+        dialog.exec()
+        selected_button = dialog.clickedButton()
+        if selected_button not in (save_button, copy_button):
+            return
+
+        panels = [
+            (row.control_panel, row.control_panel.isVisible())
+            for row in getattr(self, "_tier_row_widgets", [])
+        ]
+        try:
+            if not include_controls.isChecked():
+                for panel, _was_visible in panels:
+                    panel.hide()
+
+            self.tiers_layout.activate()
+            self.tiers_container.adjustSize()
+            self.tiers_container.ensurePolished()
+            rows_pixmap = self.tiers_container.grab()
+        finally:
+            for panel, was_visible in panels:
+                panel.setVisible(was_visible)
+
+        if rows_pixmap.isNull():
+            QMessageBox.warning(
+                self,
+                "Exportar Tierlist",
+                "No se pudo generar la captura de los niveles.",
+            )
+            return
+
+        width = max(rows_pixmap.width(), 520)
+        margin = 22
+        title_font = QFont("Arial", 16, QFont.Weight.Bold)
+        description_font = QFont("Arial", 10)
+        title_metrics = QFontMetrics(title_font)
+        description_metrics = QFontMetrics(description_font)
+        title_height = max(24, title_metrics.height())
+        description_text = self.project.description.strip()
+        description_rect = description_metrics.boundingRect(
+            0,
+            0,
+            width - margin * 2,
+            120,
+            Qt.TextFlag.TextWordWrap,
+            description_text,
+        ) if description_text else None
+        description_height = (
+            description_rect.height() if description_rect is not None else 0
+        )
+        header_height = margin + title_height + (
+            8 + description_height if description_height else 0
+        ) + 14
+
+        export_pixmap = QPixmap(width, header_height + rows_pixmap.height())
+        export_pixmap.fill(QColor("#171717"))
+        painter = QPainter(export_pixmap)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        painter.setPen(QColor("#ffffff"))
+        painter.setFont(title_font)
+        painter.drawText(
+            margin,
+            margin + title_metrics.ascent(),
+            self.project.title,
+        )
+        if description_rect is not None:
+            painter.setFont(description_font)
+            painter.setPen(QColor("#c7c7c7"))
+            painter.drawText(
+                margin,
+                margin + title_height + 8,
+                width - margin * 2,
+                description_height + 4,
+                Qt.TextFlag.TextWordWrap,
+                description_text,
+            )
+        painter.drawPixmap(0, header_height, rows_pixmap)
+        painter.end()
+
+        if selected_button is copy_button:
+            from PyQt6.QtWidgets import QApplication
+            QApplication.clipboard().setPixmap(export_pixmap)
+            self.statusBar().showMessage(
+                "Tierlist copiada al portapapeles.", 4000
+            )
+            return
+
+        suggested = TierListProjectStore.default_directory() / (
+            f"{self.project.title.strip() or 'Tierlist'}.png"
+        )
+        filename, _ = QFileDialog.getSaveFileName(
             self,
-            "Exportar Tierlist",
-            "La exportación limpia a PNG y al portapapeles se incorporará "
-            "en la etapa de exportación.",
+            "Guardar Tierlist como PNG",
+            str(suggested),
+            "Imagen PNG (*.png)",
+        )
+        if not filename:
+            return
+        output = Path(filename).expanduser()
+        if output.suffix.lower() != ".png":
+            output = output.with_suffix(".png")
+        if not export_pixmap.save(str(output), "PNG"):
+            QMessageBox.critical(
+                self,
+                "Exportar Tierlist",
+                f"No se pudo guardar la imagen:\n{output}",
+            )
+            return
+        self.statusBar().showMessage(
+            f"Tierlist exportada: {output}", 6000
         )
 
     def closeEvent(self, event) -> None:
