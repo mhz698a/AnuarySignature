@@ -49,6 +49,7 @@ class TierListWindow(QMainWindow):
         self._thumbnail_service = ThumbnailService(self)
         self._pending_asset_imports = {}
         self._character_scan_task = None
+        self._character_scan_project_id = ""
 
         self.setWindowTitle("Tierlist — AnuarySignature")
         self.setMinimumSize(980, 680)
@@ -513,6 +514,7 @@ class TierListWindow(QMainWindow):
             target_kind,
             target_id,
             display_name,
+            self.project.id,
         )
         QThreadPool.globalInstance().start(task)
         self.statusBar().showMessage(
@@ -529,7 +531,13 @@ class TierListWindow(QMainWindow):
         pending = self._pending_asset_imports.pop(task_id, None)
         if pending is None:
             return
-        _task, target_kind, target_id, display_name = pending
+        _task, target_kind, target_id, display_name, project_id = pending
+        if project_id != self.project.id:
+            self.statusBar().showMessage(
+                "La importación pertenecía a otro proyecto y no se añadió al proyecto actual.",
+                5000,
+            )
+            return
 
         if error:
             QMessageBox.warning(
@@ -779,6 +787,7 @@ class TierListWindow(QMainWindow):
         )
         task.signals.completed.connect(self._on_characters_scanned)
         self._character_scan_task = task
+        self._character_scan_project_id = self.project.id
         QThreadPool.globalInstance().start(task)
         self.statusBar().showMessage(
             f"Leyendo todas las credenciales de personajes ({icon_field})…",
@@ -790,7 +799,15 @@ class TierListWindow(QMainWindow):
         characters: list[dict],
         error: str,
     ) -> None:
+        scan_project_id = self._character_scan_project_id
         self._character_scan_task = None
+        self._character_scan_project_id = ""
+        if scan_project_id != self.project.id:
+            self.statusBar().showMessage(
+                "La lectura de personajes pertenecía a otro proyecto y se descartó.",
+                5000,
+            )
+            return
         if error:
             QMessageBox.warning(
                 self,
@@ -972,9 +989,13 @@ class TierListWindow(QMainWindow):
             )
             return
 
-        suggested = TierListProjectStore.default_directory() / (
-            f"{self.project.title.strip() or 'Tierlist'}.png"
-        )
+        safe_title = "".join(
+            character
+            if character.isalnum() or character in ("-", "_")
+            else "_"
+            for character in self.project.title
+        ).strip("_") or "Tierlist"
+        suggested = TierListProjectStore.default_directory() / f"{safe_title}.png"
         filename, _ = QFileDialog.getSaveFileName(
             self,
             "Guardar Tierlist como PNG",
