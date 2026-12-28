@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from pathlib import Path
 
-from PyQt6.QtCore import QObject, QRunnable, QSize, QThreadPool, pyqtSignal
+from PyQt6.QtCore import QObject, QRunnable, QSize, QThreadPool, Qt, pyqtSignal
 from PyQt6.QtGui import QImage, QImageReader
 
 
@@ -44,8 +44,8 @@ class _ThumbnailTask(QRunnable):
             ):
                 image = image.scaled(
                     QSize(72, 54),
-                    aspectRatioMode=1,
-                    transformMode=1,
+                    aspectRatioMode=Qt.AspectRatioMode.KeepAspectRatio,
+                    transformMode=Qt.TransformationMode.SmoothTransformation,
                 )
         except Exception:
             image = QImage()
@@ -67,8 +67,8 @@ class ThumbnailService(QObject):
         self._pending: set[str] = set()
         self._tasks: dict[str, _ThumbnailTask] = {}
         self._max_entries = max(16, int(max_entries))
-        self._pool = QThreadPool.globalInstance()
-        self._pool.setMaxThreadCount(max(2, min(4, self._pool.maxThreadCount())))
+        self._pool = QThreadPool(self)
+        self._pool.setMaxThreadCount(4)
 
     @staticmethod
     def _cache_key(path: str) -> str:
