@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt, pyqtSignal, QMimeData
-from PyQt6.QtGui import QColor, QPixmap, QImage, QDrag, QPainter
+from PyQt6.QtGui import QColor, QPixmap, QImage, QDrag, QPainter, QFontMetrics
 from PyQt6.QtWidgets import (
     QApplication,
     QColorDialog,
@@ -38,7 +38,25 @@ class TierItemCard(QFrame):
         self._drag_start_pos = None
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.setObjectName("tierItemCard")
-        self.setFixedSize(80, 80)
+        self._expanded_label = (
+            item.kind == "infrastructure" and not item.image_path
+        )
+        if self._expanded_label:
+            metrics = QFontMetrics(self.font())
+            natural_width = metrics.horizontalAdvance(item.text.strip()) + 22
+            card_width = max(116, min(244, natural_width))
+            text_rect = metrics.boundingRect(
+                0,
+                0,
+                card_width - 14,
+                1000,
+                Qt.TextFlag.TextWordWrap,
+                item.text.strip(),
+            )
+            card_height = max(88, min(152, text_rect.height() + 22))
+            self.setFixedSize(card_width, card_height)
+        else:
+            self.setFixedSize(80, 80)
         self.setFrameShape(QFrame.Shape.StyledPanel)
         self.setStyleSheet("""
             QFrame#tierItemCard {
@@ -65,15 +83,22 @@ class TierItemCard(QFrame):
         self.image_label.setFixedSize(62, 44)
         self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.image_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        if self._expanded_label:
+            self.image_label.hide()
         layout.addWidget(self.image_label, alignment=Qt.AlignmentFlag.AlignCenter)
 
         self.text_label = QLabel(self._display_text())
         self.text_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.text_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.text_label.setWordWrap(True)
-        self.text_label.setMaximumHeight(20)
         self.text_label.setToolTip(self._tooltip())
-        layout.addWidget(self.text_label)
+        if self._expanded_label:
+            self.text_label.setMaximumHeight(self.height() - 10)
+            self.text_label.setMinimumHeight(self.height() - 18)
+            layout.addWidget(self.text_label, 1)
+        else:
+            self.text_label.setMaximumHeight(20)
+            layout.addWidget(self.text_label)
 
         if self.thumbnail_service is not None:
             self.thumbnail_service.thumbnail_ready.connect(self._on_thumbnail_ready)
@@ -82,6 +107,8 @@ class TierItemCard(QFrame):
     def _display_text(self) -> str:
         text = self.item.text.strip()
         if text:
+            if self.item.kind == "infrastructure":
+                return text
             return text if len(text) <= 24 else text[:21] + "…"
         if self.item.image_path:
             return self.item.image_path.replace("\\", "/").rsplit("/", 1)[-1][:18]
