@@ -28,7 +28,7 @@ from PyQt6.QtWidgets import (
 
 from .models import TierItem, TierListProject
 from .project_store import TierListProjectStore
-from .widgets import TierItemCard, TierRowWidget
+from .widgets import TierDropArea, TierItemCard, TierRowWidget
 
 
 class TierListWindow(QMainWindow):
@@ -154,16 +154,9 @@ class TierListWindow(QMainWindow):
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
         self.bank_scroll.setMaximumHeight(205)
-        self.bank_container = QWidget()
-        self.bank_layout = __import__(
-            "tierlist.flow_layout", fromlist=["FlowLayout"]
-        ).FlowLayout(
-            self.bank_container,
-            margin=8,
-            horizontal_spacing=8,
-            vertical_spacing=8,
-        )
-        self.bank_container.setLayout(self.bank_layout)
+        self.bank_container = TierDropArea(target_row_id=None)
+        self.bank_container.item_dropped.connect(self._on_item_dropped)
+        self.bank_layout = self.bank_container.flow_layout
         self.bank_scroll.setWidget(self.bank_container)
         root.addWidget(self.bank_scroll)
 
@@ -323,14 +316,15 @@ class TierListWindow(QMainWindow):
             widget.add_requested.connect(self._add_row_relative)
             widget.clear_requested.connect(self._clear_row)
             widget.remove_requested.connect(self._remove_row)
+            widget.drop_area.item_dropped.connect(self._on_item_dropped)
             self.tiers_layout.addWidget(widget)
         self.tiers_layout.addStretch(1)
 
-        self._clear_layout(self.bank_layout)
-        for item_id in self.project.bank_item_ids:
-            self.bank_layout.addWidget(
-                TierItemCard(self.project.items[item_id])
-            )
+        bank_cards = [
+            TierItemCard(self.project.items[item_id])
+            for item_id in self.project.bank_item_ids
+        ]
+        self.bank_container.set_cards(bank_cards)
         self.bank_count_label.setText(
             f"{len(self.project.bank_item_ids)} elementos"
         )
@@ -345,6 +339,47 @@ class TierListWindow(QMainWindow):
             if widget is not None:
                 widget.setParent(None)
                 widget.deleteLater()
+
+    def _on_item_dropped(
+        self,
+        item_id: str,
+        target_row_id: str,
+        insertion_index: int,
+    ) -> None:
+        """Move an item and preserve its exact insertion position."""
+        if item_id not in self.project.items:
+            return
+
+        source_list = self.project.bank_item_ids
+        if item_id not in source_list:
+            source_list = next(
+                (
+                    row.item_ids
+                    for row in self.project.rows
+                    if item_id in row.item_ids
+                ),
+                None,
+            )
+        if source_list is None:
+            return
+
+        target_list = (
+            self.project.bank_item_ids
+            if not target_row_id
+            else self.project.get_row(target_row_id).item_ids
+        )
+        if source_list is target_list:
+            old_index = source_list.index(item_id)
+            if old_index < insertion_index:
+                insertion_index -= 1
+
+        self.project.move_item(
+            item_id,
+            target_row_id=target_row_id or None,
+            index=max(0, insertion_index),
+        )
+        self._render_project()
+        self._mark_dirty()
 
     def _rename_row(self, row_id: str, title: str) -> None:
         self.project.get_row(row_id).title = title
