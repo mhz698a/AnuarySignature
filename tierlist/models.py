@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
+import re
 
 
 SCHEMA_VERSION = 1
@@ -86,6 +87,8 @@ class TierRow:
         self.id = str(self.id or _new_id())
         self.title = str(self.title or "Nuevo nivel")
         self.color = str(self.color or "#765A00")
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", self.color):
+            raise ValueError("El color del nivel debe usar formato hexadecimal #RRGGBB.")
         self.item_ids = [str(item_id) for item_id in self.item_ids]
         self.image_path = str(self.image_path or "")
 
@@ -249,13 +252,13 @@ class TierListProject:
             raise TypeError("item debe ser una instancia de TierItem.")
         if item.id in self.items:
             raise ValueError(f"El elemento ya existe: {item.id}")
-        self.items[item.id] = item
         if to_bank:
             target = self.bank_item_ids
         elif row_id is not None:
             target = self.get_row(row_id).item_ids
         else:
             raise ValueError("Se debe indicar el banco o un nivel de destino.")
+        self.items[item.id] = item
         insertion = len(target) if index is None else max(0, min(int(index), len(target)))
         target.insert(insertion, item.id)
         return item
