@@ -13,7 +13,7 @@ A project is saved as UTF-8 JSON. The document stores:
 
 The model validates that each item has exactly one location. Clearing or deleting a tier returns its items to the bank; it does not delete those elements.
 
-Use **Nuevo**, **Abrir**, **Guardar** and **Guardar como** in the toolbar. Writes use a temporary file followed by an atomic replacement.
+Use **Nuevo**, **Abrir**, **Guardar** and **Guardar como** in the toolbar. Writes use a temporary file followed by an atomic replacement. The title/description panel can be hidden from the toolbar to maximize the tier workspace.
 
 ## Image assets
 
@@ -28,9 +28,11 @@ The in-memory thumbnail cache is bounded and keyed by resolved file path, modifi
 ## Resource sources
 
 - **Años** reads year ranges from the active Structure infrastructure JSON.
-- **Infraestructura** imports superdomain and domain labels as elements.
-- **Personajes** scans every four-digit year folder and every matching character folder on the dependent drive in a background worker. This deliberately avoids the six-entry-per-year presentation cache used by the infrastructure map. Character credentials are read only; this operation does not modify credentials or Structure.
-- Character thumbnails use the active icon field configured in AnuarySignature: `icon_path` or `icon_snd_path`. Selected character icons are copied into the project asset folder as snapshots; credentials and source images are not modified. An empty second-icon field remains empty; it is never replaced by the primary icon.
+- **Dominios** imports only domain labels from the active infrastructure JSON; **Superdominios** imports only superdomain labels. Their source IDs prevent duplicate imports.
+- **Iconos primarios** scans every four-digit year folder and character folder using `icon_path`; **Iconos secundarios** performs a separate scan using `icon_snd_path`. Both run in a background worker and deliberately avoid the six-entry-per-year presentation cache used by the infrastructure map. Character credentials are read only; this operation does not modify credentials or Structure.
+- Selected character icons are copied into the project asset folder as snapshots; credentials and source images are not modified. Missing secondary icons remain empty and are never replaced by primary icons.
+- Long domain and superdomain labels use wider, taller cards and are shown without the previous 24-character truncation.
+- The element bank is a hideable right-side dock. Close it to expand the tier workspace and reopen it with the **Banco** toolbar action.
 - **Añadir texto** accepts comma-separated labels.
 
 ## Editing and export
