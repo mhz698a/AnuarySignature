@@ -26,6 +26,11 @@ class _ThumbnailTask(QRunnable):
             reader = QImageReader(self.path)
             reader.setAutoTransform(True)
             original_size = reader.size()
+            if (
+                original_size.isValid()
+                and original_size.width() * original_size.height() > 80_000_000
+            ):
+                raise ValueError("La imagen excede el máximo de 80 megapíxeles.")
             if original_size.isValid():
                 scale = min(
                     72 / max(1, original_size.width()),
