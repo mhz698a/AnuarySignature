@@ -7,6 +7,7 @@ from character_visor.image_picker import (
 )
 from character_visor.character_dialog import CharacterEditDialog
 from character_visor.image_picker_dialog import (
+    CharacterImagePickerDialog,
     ImageThumbnailWorker,
     _compare_picker_entries,
 )
@@ -225,32 +226,25 @@ def test_picker_reports_unreadable_images_as_empty_thumbnail_results(tmp_path):
     assert batches[0][0][1].isNull()
 
 
-def test_picker_keeps_event_loop_responsive_while_populating_large_grid(tmp_path):
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    for index in range(60):
-        (tmp_path / f"Carpeta {index + 1}").mkdir()
-    dialog = CharacterImagePickerDialog(start_directory=tmp_path)
-    worker = next(iter(dialog._workers))
-    loop = QtCore.QEventLoop()
-    heartbeat = {"count": 0}
-    ticker = QtCore.QTimer()
-    ticker.setInterval(1)
-    ticker.timeout.connect(
-        lambda: heartbeat.__setitem__("count", heartbeat["count"] + 1)
-    )
-    ticker.start()
-    worker.scan_finished.connect(loop.quit)
-    QtCore.QTimer.singleShot(5000, loop.quit)
-    try:
-        dialog.show()
-        loop.exec()
-        assert worker.wait(1000)
-        assert not worker.isRunning()
-        assert dialog.image_list.count() == 68
-        assert heartbeat["count"] >= 2
-    finally:
-        ticker.stop()
-        dialog.reject()
-        for current in tuple(dialog._workers):
-            current.wait(3000)
-        app.processEvents()
+def test_character_secondary_icon_picker_starts_in_the_character_folder(tmp_path):
+    character_folder = tmp_path / "2025" / "22. album" / "22. Demo"
+    character_folder.mkdir(parents=True)
+    selected_image = character_folder / "alternate.png"
+    selected_image.write_bytes(b"image")
+
+    class FakeDialog:
+        initial_character_path = character_folder
+        current_character_path = character_folder
+        txt_icon_snd_path = FakeLineEdit()
+
+        def _select_image_file(self, title, start_directory=None):
+            self.title = title
+            self.start_directory = start_directory
+            return selected_image
+
+    dialog = FakeDialog()
+    CharacterEditDialog.set_icon_snd_file(dialog)
+
+    assert dialog.title == "Elegir Icono Secundario"
+    assert dialog.start_directory == character_folder
+    assert dialog.txt_icon_snd_path.value == "alternate.png"

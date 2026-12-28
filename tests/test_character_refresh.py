@@ -56,6 +56,71 @@ def test_character_refresh_server_accepts_current_relative_icon(tmp_path):
     assert metadata["icon_path"] == str(image.resolve())
 
 
+def test_character_refresh_server_validates_secondary_icon_field(tmp_path):
+    folder, credential, _image = _character_paths(tmp_path)
+    secondary_image = folder / "assets" / "secondary.png"
+    secondary_image.write_bytes(b"secondary-image")
+    payload = json.loads(credential.read_text(encoding="utf-8"))
+    payload["character_data"]["icon_snd_path"] = "assets/secondary.png"
+    credential.write_text(json.dumps(payload), encoding="utf-8")
+    server = CharacterRefreshServer(FakeWindow(tmp_path))
+
+    _validated, _payload, metadata = server._validate_request({
+        "cmd": "refresh_character",
+        "credential_path": str(credential),
+        "icon_field": "icon_snd_path",
+        "icon_value": "assets/secondary.png",
+        "folder_name": folder.name,
+        "year": 2025,
+    })
+
+    assert metadata["icon_field"] == "icon_snd_path"
+    assert metadata["icon_path"] == str(secondary_image.resolve())
+
+
+def test_character_refresh_server_rejects_secondary_icon_outside_character_folder(tmp_path):
+    folder, credential, _image = _character_paths(tmp_path)
+    outside = tmp_path / "outside-second.png"
+    outside.write_bytes(b"outside")
+    payload = json.loads(credential.read_text(encoding="utf-8"))
+    payload["character_data"]["icon_snd_path"] = "../outside-second.png"
+    credential.write_text(json.dumps(payload), encoding="utf-8")
+    server = CharacterRefreshServer(FakeWindow(tmp_path))
+
+    try:
+        server._validate_request({
+            "cmd": "refresh_character",
+            "credential_path": str(credential),
+            "icon_field": "icon_snd_path",
+            "icon_value": "../outside-second.png",
+            "folder_name": folder.name,
+            "year": 2025,
+        })
+    except ValueError as error:
+        assert "ruta" in str(error).lower() or "carpeta" in str(error).lower()
+    else:
+        raise AssertionError("A secondary icon outside the character folder must be rejected")
+
+
+def test_character_refresh_server_rejects_unknown_icon_field(tmp_path):
+    folder, credential, _image = _character_paths(tmp_path)
+    server = CharacterRefreshServer(FakeWindow(tmp_path))
+
+    try:
+        server._validate_request({
+            "cmd": "refresh_character",
+            "credential_path": str(credential),
+            "icon_field": "background_path",
+            "icon_value": "",
+            "folder_name": folder.name,
+            "year": 2025,
+        })
+    except ValueError as error:
+        assert "campo de icono" in str(error).lower()
+    else:
+        raise AssertionError("An unsupported credential field must be rejected")
+
+
 def test_character_refresh_server_rejects_relative_icon_outside_character_folder(tmp_path):
     folder, credential, _image = _character_paths(tmp_path)
     outside = tmp_path / "outside.png"
@@ -112,17 +177,19 @@ def test_thumbnail_worker_lists_only_the_current_directory(tmp_path):
     nested_image = nested / "ignored.png"
     assert image.save(str(nested_image))
 
-    worker = ImageThumbnailWorker(tmp_path, generation=3)
+    worker = ImageThumbnailWorker(tmp_path, generation=3, wait_for_ui=False)
     entries = []
     thumbnails = []
-    worker.item_found.connect(
-        lambda generation, path, is_directory: entries.append(
+    worker.entries_ready.connect(
+        lambda generation, values: entries.extend(
             (generation, Path(path), is_directory)
+            for path, is_directory in values
         )
     )
-    worker.thumbnail_found.connect(
-        lambda generation, path, image: thumbnails.append(
+    worker.thumbnails_ready.connect(
+        lambda generation, batch: thumbnails.extend(
             (generation, Path(path), image)
+            for path, image in batch
         )
     )
     worker.run()
@@ -190,6 +257,7 @@ def test_refresh_character_from_credential_updates_only_matching_cached_entry(tm
     cached = manager._cache[str(year)]
     cached_by_name = {item["name"]: item for item in cached}
     assert cached_by_name["Demo"]["icon_path"] == "portrait.png"
+    assert cached_by_name["Demo"]["icon_snd_path"] == ""
     assert cached_by_name["Demo"]["character_json_path"] == str(credential.resolve())
     assert cached_by_name["Demo"]["color_group"] == "Retain this metadata"
     assert cached_by_name["Other"] == untouched
@@ -198,3 +266,4 @@ def test_refresh_character_from_credential_updates_only_matching_cached_entry(tm
     persisted = json.loads(cache_path.read_text(encoding="utf-8"))[str(year)]
     persisted_by_name = {item["name"]: item for item in persisted}
     assert persisted_by_name["Demo"]["icon_path"] == "portrait.png"
+    assert persisted_by_name["Demo"]["icon_snd_path"] == ""

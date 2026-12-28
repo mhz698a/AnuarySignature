@@ -70,6 +70,7 @@ def test_backup_contains_credential_and_selected_assets(tmp_path):
     assert manifest["credential"]["backup_path"] == "credential.json"
     assert manifest["assets"]["icon"]["backup_path"] == "icon.png"
     assert manifest["assets"]["background"]["backup_path"] == "background.jpg"
+    assert "icon_snd" not in manifest["assets"]
 
 
 def test_changed_image_replaces_only_the_private_backup_copy(tmp_path):
@@ -212,3 +213,96 @@ def test_clearing_selected_asset_removes_only_its_archive_copy(tmp_path):
         (backup_dir / "backup_manifest.json").read_text(encoding="utf-8")
     )
     assert "icon" not in manifest["assets"]
+
+
+
+def _set_secondary_icon_path(credential_path, relative_path):
+    payload = json.loads(credential_path.read_text(encoding="utf-8"))
+    payload["character_data"]["icon_snd_path"] = relative_path
+    credential_path.write_text(
+        json.dumps(payload, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+
+def test_backup_copies_secondary_icon_to_its_own_manifest_slot(tmp_path):
+    dependent, credential, primary_icon, background, character = make_character(tmp_path)
+    secondary_icon = credential.parent / "emiru_icon_second.png"
+    secondary_icon.write_bytes(b"secondary-icon-image-content")
+    _set_secondary_icon_path(credential, secondary_icon.name)
+    character["icon_snd_path"] = secondary_icon.name
+
+    service = make_service(tmp_path, dependent)
+    result = service.backup_character(character)
+    backup_dir = Path(result["backup_dir"])
+
+    assert (backup_dir / "icon.png").read_bytes() == primary_icon.read_bytes()
+    assert (backup_dir / "icon_snd.png").read_bytes() == secondary_icon.read_bytes()
+    assert (backup_dir / "background.jpg").read_bytes() == background.read_bytes()
+
+    manifest = json.loads(
+        (backup_dir / "backup_manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["assets"]["icon"]["credential_field"] == "icon_path"
+    assert manifest["assets"]["icon_snd"]["credential_field"] == "icon_snd_path"
+    assert manifest["assets"]["icon_snd"]["backup_path"] == "icon_snd.png"
+    assert "icon_snd" in result["assets_backed_up"]
+
+
+def test_changing_secondary_icon_replaces_only_its_backup_copy(tmp_path):
+    dependent, credential, primary_icon, background, character = make_character(tmp_path)
+    old_secondary = credential.parent / "emiru_icon_second.jpg"
+    old_secondary.write_bytes(b"old-secondary-icon")
+    _set_secondary_icon_path(credential, old_secondary.name)
+    character["icon_snd_path"] = old_secondary.name
+
+    service = make_service(tmp_path, dependent)
+    first_result = service.backup_character(character)
+    backup_dir = Path(first_result["backup_dir"])
+    old_backup = backup_dir / "icon_snd.jpg"
+    assert old_backup.is_file()
+
+    new_secondary = old_secondary.with_suffix(".webp")
+    new_secondary.write_bytes(b"new-secondary-icon")
+    _set_secondary_icon_path(credential, new_secondary.name)
+    character["icon_snd_path"] = new_secondary.name
+
+    second_result = service.backup_character(character)
+
+    assert (backup_dir / "icon.png").read_bytes() == primary_icon.read_bytes()
+    assert (backup_dir / "icon_snd.webp").read_bytes() == new_secondary.read_bytes()
+    assert not old_backup.exists()
+    assert old_secondary.is_file()
+    assert new_secondary.is_file()
+    assert second_result["replaced_backup_copies"] == ["icon_snd.jpg"]
+    assert len(list(backup_dir.glob("icon_snd.*"))) == 1
+
+
+def test_clearing_secondary_icon_removes_only_its_backup_copy(tmp_path):
+    dependent, credential, primary_icon, background, character = make_character(tmp_path)
+    secondary_icon = credential.parent / "emiru_icon_second.png"
+    secondary_icon.write_bytes(b"secondary-icon-image-content")
+    _set_secondary_icon_path(credential, secondary_icon.name)
+    character["icon_snd_path"] = secondary_icon.name
+
+    service = make_service(tmp_path, dependent)
+    first_result = service.backup_character(character)
+    backup_dir = Path(first_result["backup_dir"])
+    archived_secondary = backup_dir / "icon_snd.png"
+    assert archived_secondary.is_file()
+
+    _set_secondary_icon_path(credential, "")
+    character["icon_snd_path"] = ""
+    service.backup_character(character)
+
+    assert not archived_secondary.exists()
+    assert (backup_dir / "icon.png").read_bytes() == primary_icon.read_bytes()
+    assert (backup_dir / "background.jpg").read_bytes() == background.read_bytes()
+    assert secondary_icon.is_file()
+
+    manifest = json.loads(
+        (backup_dir / "backup_manifest.json").read_text(encoding="utf-8")
+    )
+    assert "icon_snd" not in manifest["assets"]
+    assert "icon" in manifest["assets"]
+    assert "background" in manifest["assets"]

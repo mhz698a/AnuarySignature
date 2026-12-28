@@ -247,7 +247,7 @@ class CharacterCredentialBackupDialog(QDialog):
         description = QLabel(
             f"Unidad dependiente:\n{self.dependent_path}\n\n"
             "Se respaldarán los JSON individuales de cada personaje y las "
-            "imágenes seleccionadas en Icon Path y Background Path. Cada "
+            "imágenes seleccionadas en Icon Path, Icon Snd Path y Background Path. Cada "
             "personaje tendrá una sola copia vigente de cada recurso en el "
             "repositorio privado Structure. Si cambia una imagen, se reemplaza "
             "solo su copia dentro del respaldo; el original de la unidad "
