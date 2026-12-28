@@ -29,6 +29,9 @@ class FlowLayout(QLayout):
         super().addWidget(widget)
 
     def insertWidget(self, index: int, widget: QWidget) -> None:
+        parent = self.parentWidget()
+        if parent is not None and widget.parentWidget() is not parent:
+            widget.setParent(parent)
         self.insertItem(index, QWidgetItem(widget))
 
     def insertItem(self, index: int, item: QLayoutItem) -> None:
