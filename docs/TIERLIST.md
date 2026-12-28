@@ -30,7 +30,7 @@ The in-memory thumbnail cache is bounded and keyed by resolved file path, modifi
 - **Años** reads year ranges from the active Structure infrastructure JSON.
 - **Infraestructura** imports superdomain and domain labels as elements.
 - **Personajes** scans every four-digit year folder and every matching character folder on the dependent drive in a background worker. This deliberately avoids the six-entry-per-year presentation cache used by the infrastructure map. Character credentials are read only; this operation does not modify credentials or Structure.
-- Character thumbnails use the active icon field configured in AnuarySignature: `icon_path` or `icon_snd_path`. An empty second-icon field remains empty; it is never replaced by the primary icon.
+- Character thumbnails use the active icon field configured in AnuarySignature: `icon_path` or `icon_snd_path`. Selected character icons are copied into the project asset folder as snapshots; credentials and source images are not modified. An empty second-icon field remains empty; it is never replaced by the primary icon.
 - **Añadir texto** accepts comma-separated labels.
 
 ## Editing and export
