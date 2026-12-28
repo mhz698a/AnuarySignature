@@ -494,6 +494,11 @@ class VasculumApp(QMainWindow):
         self._update_character_icon_display_actions()
 
         tools_menu = self.menu_bar.addMenu("Herramientas")
+        tools_menu.addSeparator()
+        self.tierlist_action = tools_menu.addAction("Tierlist")
+        self.tierlist_action.triggered.connect(
+            lambda *_: self.open_tierlist()
+        )
         self.write_note_action = tools_menu.addAction("Escribir una nota")
         self.write_note_action.triggered.connect(
             lambda *_: self.open_knowledge_note()
@@ -752,6 +757,32 @@ class VasculumApp(QMainWindow):
         self.show_status_message(
             f"Carpeta dependiente guardada: {path}", 5000
         )
+
+    def open_tierlist(self):
+        """Open the integrated Tierlist tool as a reusable independent window."""
+        current = getattr(self, "_tierlist_window", None)
+        if current is not None:
+            try:
+                if current.isVisible():
+                    current.raise_()
+                    current.activateWindow()
+                    return
+            except RuntimeError:
+                self._tierlist_window = None
+
+        from tierlist.window import TierListWindow
+
+        window = TierListWindow(
+            character_manager=self.character_manager,
+            parent=self,
+        )
+        window.destroyed.connect(
+            lambda *_: setattr(self, "_tierlist_window", None)
+        )
+        self._tierlist_window = window
+        window.show()
+        window.raise_()
+        window.activateWindow()
 
     def open_character_credential_backup(self):
         """Back up all on-disk character credentials to the local Structure checkout."""
