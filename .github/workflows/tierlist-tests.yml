@@ -46,4 +46,4 @@ jobs:
           python -c "import glob, py_compile; [py_compile.compile(path, doraise=True) for path in glob.glob('tierlist/*.py') + ['engines/scene_view.py']]"
       - name: Test Tierlist model and resource import
         run: |
-          python -m pytest tests/test_tierlist_models.py tests/test_tierlist_character_import.py -q
+          python -m pytest tests/test_tierlist_models.py tests/test_tierlist_character_import.py tests/test_tierlist_ui.py -q
