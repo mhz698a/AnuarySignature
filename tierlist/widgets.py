@@ -26,13 +26,19 @@ class TierItemCard(QFrame):
 
     remove_requested = pyqtSignal(str)
 
-    def __init__(self, item: TierItem, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        item: TierItem,
+        thumbnail_service=None,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self.item = item
+        self.thumbnail_service = thumbnail_service
         self._drag_start_pos = None
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.setObjectName("tierItemCard")
-        self.setFixedSize(88, 88)
+        self.setFixedSize(80, 80)
         self.setFrameShape(QFrame.Shape.StyledPanel)
         self.setStyleSheet("""
             QFrame#tierItemCard {
@@ -56,7 +62,7 @@ class TierItemCard(QFrame):
         layout.setSpacing(2)
 
         self.image_label = QLabel()
-        self.image_label.setFixedSize(62, 50)
+        self.image_label.setFixedSize(62, 44)
         self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.image_label, alignment=Qt.AlignmentFlag.AlignCenter)
 
@@ -67,6 +73,8 @@ class TierItemCard(QFrame):
         self.text_label.setToolTip(self._tooltip())
         layout.addWidget(self.text_label)
 
+        if self.thumbnail_service is not None:
+            self.thumbnail_service.thumbnail_ready.connect(self._on_thumbnail_ready)
         self._load_preview()
 
     def _display_text(self) -> str:
@@ -89,6 +97,8 @@ class TierItemCard(QFrame):
         # Image decoding is delegated to the asynchronous thumbnail service.
         if self.item.image_path:
             self.image_label.setText("Imagen")
+            if self.thumbnail_service is not None:
+                self.thumbnail_service.request(self.item.image_path)
         elif self.item.kind == "year":
             self.image_label.setText("AÑO")
         elif self.item.kind == "character":
@@ -99,6 +109,10 @@ class TierItemCard(QFrame):
             self.image_label.setText("URL")
         else:
             self.image_label.setText("TEXTO")
+
+    def _on_thumbnail_ready(self, path: str, image: QImage) -> None:
+        if str(path) == self.item.image_path and not image.isNull():
+            self.set_thumbnail(image)
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -309,6 +323,7 @@ class TierRowWidget(QFrame):
 
     rename_requested = pyqtSignal(str, str)
     color_requested = pyqtSignal(str)
+    image_requested = pyqtSignal(str)
     move_requested = pyqtSignal(str, int)
     add_requested = pyqtSignal(str, str)
     clear_requested = pyqtSignal(str)
@@ -320,10 +335,12 @@ class TierRowWidget(QFrame):
         cards: list[TierItemCard],
         can_move_up: bool,
         can_move_down: bool,
+        thumbnail_service=None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.row = row
+        self.thumbnail_service = thumbnail_service
         self.setObjectName("tierRow")
         self.setMinimumHeight(106)
         self.setStyleSheet("""
@@ -364,6 +381,28 @@ class TierRowWidget(QFrame):
         )
         header_layout = QVBoxLayout(self.header)
         header_layout.setContentsMargins(5, 4, 5, 4)
+        header_layout.setSpacing(3)
+
+        self.header_image = QLabel()
+        self.header_image.setFixedSize(72, 36)
+        self.header_image.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.header_image.setStyleSheet(
+            "QLabel { background: rgba(0, 0, 0, 35); border-radius: 3px; }"
+        )
+        header_layout.addWidget(
+            self.header_image,
+            alignment=Qt.AlignmentFlag.AlignCenter,
+        )
+        if row.image_path:
+            self.header_image.setText("Imagen")
+            if self.thumbnail_service is not None:
+                self.thumbnail_service.thumbnail_ready.connect(
+                    self._on_header_thumbnail_ready
+                )
+                self.thumbnail_service.request(row.image_path)
+        else:
+            self.header_image.setText("Sin imagen")
+
         self.name_edit = QLineEdit(row.title)
         self.name_edit.setObjectName("tierName")
         self.name_edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -377,6 +416,12 @@ class TierRowWidget(QFrame):
             lambda: self.color_requested.emit(self.row.id)
         )
         header_layout.addWidget(self.color_button)
+        self.image_button = QPushButton("Imagen")
+        self.image_button.setToolTip("Asignar imagen a la cabecera del nivel")
+        self.image_button.clicked.connect(
+            lambda: self.image_requested.emit(self.row.id)
+        )
+        header_layout.addWidget(self.image_button)
         header_layout.addStretch(1)
         outer.addWidget(self.header)
 
@@ -384,7 +429,9 @@ class TierRowWidget(QFrame):
         self.drop_area.set_cards(cards)
         outer.addWidget(self.drop_area, 1)
 
-        controls = QVBoxLayout()
+        self.control_panel = QWidget()
+        controls = QVBoxLayout(self.control_panel)
+        controls.setContentsMargins(0, 0, 0, 0)
         controls.setSpacing(3)
         self.up_button = QPushButton("↑")
         self.up_button.setToolTip("Subir nivel")
@@ -430,13 +477,30 @@ class TierRowWidget(QFrame):
         )
         controls.addWidget(self.remove_button)
 
-        outer.addLayout(controls)
+        outer.addWidget(self.control_panel)
 
     def _emit_rename(self) -> None:
         new_title = self.name_edit.text().strip() or "Nuevo nivel"
         self.name_edit.setText(new_title)
         if new_title != self.row.title:
             self.rename_requested.emit(self.row.id, new_title)
+
+    def _on_header_thumbnail_ready(
+        self,
+        path: str,
+        image: QImage,
+    ) -> None:
+        if path != self.row.image_path or image.isNull():
+            return
+        pixmap = QPixmap.fromImage(image)
+        self.header_image.setText("")
+        self.header_image.setPixmap(
+            pixmap.scaled(
+                self.header_image.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
 
     def apply_color(self, color: str) -> None:
         self.header.setStyleSheet(
