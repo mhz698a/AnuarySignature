@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PyQt6.QtCore import Qt, pyqtSignal, QMimeData
 from PyQt6.QtGui import QColor, QPixmap, QImage, QDrag, QPainter
-from PyQt6.QtWidgets import (
+from PyQt6.QtWidgets import (\n    QApplication,
     QColorDialog,
     QFrame,
     QHBoxLayout,
@@ -114,7 +114,7 @@ class TierItemCard(QFrame):
         current_pos = event.position().toPoint()
         if (
             current_pos - self._drag_start_pos
-        ).manhattanLength() < self.startDragDistance():
+        ).manhattanLength() < QApplication.startDragDistance():
             return
 
         self._drag_start_pos = None
