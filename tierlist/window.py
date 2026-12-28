@@ -10,6 +10,7 @@ from PyQt6.QtCore import Qt, QThreadPool
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QDialog,
+    QDockWidget,
     QFileDialog,
     QHBoxLayout,
     QInputDialog,
@@ -50,6 +51,7 @@ class TierListWindow(QMainWindow):
         self._pending_asset_imports = {}
         self._character_scan_task = None
         self._character_scan_project_id = ""
+        self._character_scan_icon_field = ""
 
         self.setWindowTitle("Tierlist — AnuarySignature")
         self.setMinimumSize(980, 680)
@@ -110,8 +112,10 @@ class TierListWindow(QMainWindow):
             ("Añadir nivel", lambda: self._add_row_at(None)),
             ("Añadir texto", self.add_text_items),
             ("Años", self.add_years),
-            ("Personajes", self.add_characters),
-            ("Infraestructura", self.add_infrastructure_resources),
+            ("Iconos primarios", lambda: self.add_characters("icon_path")),
+            ("Iconos secundarios", lambda: self.add_characters("icon_snd_path")),
+            ("Dominios", lambda: self.add_infrastructure_resources("domain")),
+            ("Superdominios", lambda: self.add_infrastructure_resources("superdomain")),
             ("Importar imágenes", self.import_images),
             ("Imagen desde URL", self.add_image_from_url),
             ("Exportar PNG", self.export_png),
@@ -120,20 +124,31 @@ class TierListWindow(QMainWindow):
             action = toolbar.addAction(label)
             action.triggered.connect(lambda _checked=False, cb=callback: cb())
 
+        self.metadata_panel = QWidget()
+        metadata_layout = QVBoxLayout(self.metadata_panel)
+        metadata_layout.setContentsMargins(0, 0, 0, 0)
+        metadata_layout.setSpacing(5)
+
         title_row = QHBoxLayout()
         title_row.addWidget(QLabel("Título"))
         self.title_edit = QLineEdit(self.project.title)
         self.title_edit.setPlaceholderText("Título de la Tierlist")
         self.title_edit.textChanged.connect(self._metadata_changed)
         title_row.addWidget(self.title_edit, 1)
-        root.addLayout(title_row)
+        metadata_layout.addLayout(title_row)
 
-        root.addWidget(QLabel("Descripción"))
+        metadata_layout.addWidget(QLabel("Descripción"))
         self.description_edit = QTextEdit()
         self.description_edit.setPlaceholderText("Descripción opcional")
         self.description_edit.setMaximumHeight(66)
         self.description_edit.textChanged.connect(self._metadata_changed)
-        root.addWidget(self.description_edit)
+        metadata_layout.addWidget(self.description_edit)
+        root.addWidget(self.metadata_panel)
+
+        metadata_toggle = toolbar.addAction("Título y descripción")
+        metadata_toggle.setCheckable(True)
+        metadata_toggle.setChecked(True)
+        metadata_toggle.toggled.connect(self.metadata_panel.setVisible)
 
         root.addWidget(QLabel("Niveles"))
         self.tiers_scroll = QScrollArea()
@@ -148,28 +163,58 @@ class TierListWindow(QMainWindow):
         self.tiers_layout.addStretch(1)
         self.tiers_scroll.setWidget(self.tiers_container)
         root.addWidget(self.tiers_scroll, 1)
+        self.setCentralWidget(central)
+
+        self.bank_dock = QDockWidget("Banco de elementos", self)
+        self.bank_dock.setObjectName("tierlistBankDock")
+        self.bank_dock.setAllowedAreas(
+            Qt.DockWidgetArea.RightDockWidgetArea
+            | Qt.DockWidgetArea.LeftDockWidgetArea
+        )
+        self.bank_dock.setFeatures(
+            QDockWidget.DockWidgetFeature.DockWidgetClosable
+            | QDockWidget.DockWidgetFeature.DockWidgetMovable
+            | QDockWidget.DockWidgetFeature.DockWidgetFloatable
+        )
+
+        bank_panel = QWidget()
+        bank_panel_layout = QVBoxLayout(bank_panel)
+        bank_panel_layout.setContentsMargins(6, 6, 6, 6)
+        bank_panel_layout.setSpacing(6)
 
         bank_heading = QHBoxLayout()
-        bank_heading.addWidget(QLabel("Banco de elementos"))
+        bank_heading.addWidget(QLabel("Elementos disponibles"))
         bank_heading.addStretch(1)
         self.bank_count_label = QLabel("0 elementos")
         self.bank_count_label.setStyleSheet("color: #aaaaaa;")
         bank_heading.addWidget(self.bank_count_label)
-        root.addLayout(bank_heading)
+        bank_panel_layout.addLayout(bank_heading)
 
         self.bank_scroll = QScrollArea()
         self.bank_scroll.setWidgetResizable(True)
         self.bank_scroll.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
-        self.bank_scroll.setMaximumHeight(205)
         self.bank_container = TierDropArea(target_row_id=None)
         self.bank_container.item_dropped.connect(self._on_item_dropped)
         self.bank_layout = self.bank_container.flow_layout
         self.bank_scroll.setWidget(self.bank_container)
-        root.addWidget(self.bank_scroll)
+        bank_panel_layout.addWidget(self.bank_scroll, 1)
 
-        self.setCentralWidget(central)
+        self.bank_dock.setWidget(bank_panel)
+        self.bank_dock.setMinimumWidth(270)
+        self.addDockWidget(
+            Qt.DockWidgetArea.RightDockWidgetArea,
+            self.bank_dock,
+        )
+        self.resizeDocks(
+            [self.bank_dock],
+            [350],
+            Qt.Orientation.Horizontal,
+        )
+        bank_toggle = self.bank_dock.toggleViewAction()
+        bank_toggle.setText("Banco")
+        toolbar.addAction(bank_toggle)
 
     def _metadata_changed(self) -> None:
         if self._building_ui:
@@ -337,7 +382,10 @@ class TierListWindow(QMainWindow):
         self.tiers_layout.addStretch(1)
 
         bank_cards = [
-            TierItemCard(self.project.items[item_id])
+            TierItemCard(
+                self.project.items[item_id],
+                thumbnail_service=self._thumbnail_service,
+            )
             for item_id in self.project.bank_item_ids
         ]
         self.bank_container.set_cards(bank_cards)
@@ -698,7 +746,11 @@ class TierListWindow(QMainWindow):
             f"{added} años añadidos al banco", 4000
         )
 
-    def add_infrastructure_resources(self) -> None:
+    def add_infrastructure_resources(self, resource_type: str = "domain") -> None:
+        """Import only domains or only superdomains from the active infrastructure."""
+        if resource_type not in {"domain", "superdomain"}:
+            raise ValueError("Tipo de recurso de infraestructura no válido.")
+
         manager = self.character_manager
         if manager is None:
             return
@@ -722,22 +774,35 @@ class TierListWindow(QMainWindow):
         }
         added = 0
         for superdomain in infrastructure if isinstance(infrastructure, list) else []:
+            if not isinstance(superdomain, dict):
+                continue
             super_name = str(superdomain.get("superdomain", "")).strip()
-            if super_name:
+
+            if resource_type == "superdomain":
+                if not super_name:
+                    continue
                 source_id = f"superdomain:{super_name}"
-                if source_id not in existing:
-                    self.project.add_item(
-                        TierItem(
-                            kind="infrastructure",
-                            text=super_name.replace("_", " "),
-                            source="infrastructure",
-                            source_id=source_id,
-                            metadata={"resource_type": "superdomain"},
-                        )
+                if source_id in existing:
+                    continue
+                self.project.add_item(
+                    TierItem(
+                        kind="infrastructure",
+                        text=super_name.replace("_", " "),
+                        source="infrastructure",
+                        source_id=source_id,
+                        metadata={"resource_type": "superdomain"},
                     )
-                    existing.add(source_id)
-                    added += 1
-            for domain in superdomain.get("domains", []):
+                )
+                existing.add(source_id)
+                added += 1
+                continue
+
+            domains = superdomain.get("domains", [])
+            if not isinstance(domains, list):
+                continue
+            for domain in domains:
+                if not isinstance(domain, dict):
+                    continue
                 domain_name = str(domain.get("domain", "")).strip()
                 if not domain_name:
                     continue
@@ -764,12 +829,15 @@ class TierListWindow(QMainWindow):
         if added:
             self._render_project()
             self._mark_dirty()
+        resource_label = (
+            "dominios" if resource_type == "domain" else "superdominios"
+        )
         self.statusBar().showMessage(
-            f"{added} recursos de infraestructura añadidos", 4000
+            f"{added} {resource_label} añadidos al banco", 4000
         )
 
-    def add_characters(self) -> None:
-        """Load every character folder asynchronously, independent of the six-icon UI cache."""
+    def add_characters(self, icon_field: str = "icon_path") -> None:
+        """Import every character using exactly the selected icon field."""
         manager = self.character_manager
         if manager is None:
             return
@@ -779,7 +847,7 @@ class TierListWindow(QMainWindow):
             )
             return
 
-        icon_field = getattr(manager, "display_icon_field", "icon_path")
+        icon_field = "icon_snd_path" if icon_field == "icon_snd_path" else "icon_path"
         task = CharacterResourceScanTask(
             str(manager.base_path),
             icon_field,
@@ -788,6 +856,7 @@ class TierListWindow(QMainWindow):
         task.signals.completed.connect(self._on_characters_scanned)
         self._character_scan_task = task
         self._character_scan_project_id = self.project.id
+        self._character_scan_icon_field = icon_field
         QThreadPool.globalInstance().start(task)
         self.statusBar().showMessage(
             f"Leyendo todas las credenciales de personajes ({icon_field})…",
@@ -800,8 +869,10 @@ class TierListWindow(QMainWindow):
         error: str,
     ) -> None:
         scan_project_id = self._character_scan_project_id
+        icon_field = self._character_scan_icon_field or "icon_path"
         self._character_scan_task = None
         self._character_scan_project_id = ""
+        self._character_scan_icon_field = ""
         if scan_project_id != self.project.id:
             self.statusBar().showMessage(
                 "La lectura de personajes pertenecía a otro proyecto y se descartó.",
@@ -816,11 +887,6 @@ class TierListWindow(QMainWindow):
             )
             return
 
-        icon_field = (
-            characters[0].get("icon_field", "icon_path")
-            if characters
-            else getattr(self.character_manager, "display_icon_field", "icon_path")
-        )
         existing = {
             item.source_id: item
             for item in self.project.items.values()
