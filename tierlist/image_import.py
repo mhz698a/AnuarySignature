@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
 
-from PyQt6.QtCore import QObject, QRunnable, pyqtSignal
+from PyQt6.QtCore import QBuffer, QIODevice, QObject, QRunnable, pyqtSignal
 from PyQt6.QtGui import QImage, QImageReader
 
 
@@ -52,6 +52,12 @@ class ImageImportTask(QRunnable):
 
             reader = QImageReader(str(destination))
             reader.setAutoTransform(True)
+            dimensions = reader.size()
+            if (
+                dimensions.isValid()
+                and dimensions.width() * dimensions.height() > 80_000_000
+            ):
+                raise ValueError("La imagen excede el máximo de 80 megapíxeles.")
             validated = reader.read()
             if validated.isNull():
                 raise ValueError("El archivo no contiene una imagen compatible.")
@@ -113,7 +119,20 @@ class ImageImportTask(QRunnable):
                 chunks.append(chunk)
 
         image_data = b"".join(chunks)
-        image = QImage.fromData(image_data)
+        buffer = QBuffer()
+        buffer.setData(image_data)
+        if not buffer.open(QIODevice.OpenModeFlag.ReadOnly):
+            raise OSError("No se pudo leer el contenido de la imagen.")
+        reader = QImageReader(buffer)
+        reader.setAutoTransform(True)
+        dimensions = reader.size()
+        if (
+            dimensions.isValid()
+            and dimensions.width() * dimensions.height() > 80_000_000
+        ):
+            raise ValueError("La imagen excede el máximo de 80 megapíxeles.")
+        image = reader.read()
+        buffer.close()
         if image.isNull():
             raise ValueError("La URL no devolvió una imagen compatible.")
 
