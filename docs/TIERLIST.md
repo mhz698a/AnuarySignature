@@ -40,3 +40,7 @@ The in-memory thumbnail cache is bounded and keyed by resolved file path, modifi
 Each row has a fixed-width editable header, color selector, optional header image, responsive item area and controls to move, add, clear or delete rows. Cards use 80 × 80 px tiles. Dragging a card moves its stable item ID between rows and the bank; a placeholder marks the insertion point during the drag.
 
 **Exportar PNG** captures the tier rows only, excluding the bank and toolbar. The title and description are added to the output. Editing controls are hidden by default and may be included. The result can be saved as PNG or copied to the clipboard.
+
+- **Vaciar banco** removes all project elements in one confirmed action, including elements that have already been moved into tiers. Tier rows themselves remain.
+- Image cards use complete, wrapped labels. The **Etiquetas de imágenes** toolbar checkbox hides or shows the names under imported images and character icons without affecting the underlying item data.
+- Year and text cards display their actual value prominently in the center, with the small **AÑO** or **TEXTO** kind label at the bottom.

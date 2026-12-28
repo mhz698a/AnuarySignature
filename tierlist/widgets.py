@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt, pyqtSignal, QMimeData
-from PyQt6.QtGui import QColor, QPixmap, QImage, QDrag, QPainter, QFontMetrics
+from PyQt6.QtGui import QColor, QPixmap, QImage, QDrag, QPainter, QFont, QFontMetrics
 from PyQt6.QtWidgets import (
     QApplication,
     QColorDialog,
@@ -22,7 +22,7 @@ from .models import TierItem, TierRow
 
 
 class TierItemCard(QFrame):
-    """Uniform square item tile used in tiers and the element bank."""
+    """Adaptive card for image, year, text and infrastructure items."""
 
     remove_requested = pyqtSignal(str)
 
@@ -31,32 +31,86 @@ class TierItemCard(QFrame):
         item: TierItem,
         thumbnail_service=None,
         parent: QWidget | None = None,
+        show_image_label: bool = True,
     ) -> None:
         super().__init__(parent)
         self.item = item
         self.thumbnail_service = thumbnail_service
         self._drag_start_pos = None
+        self._has_image = bool(item.image_path)
+        self._show_image_label = bool(show_image_label)
+        self._label_text = self._full_label_text()
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.setObjectName("tierItemCard")
-        self._expanded_label = (
-            item.kind == "infrastructure" and not item.image_path
-        )
-        if self._expanded_label:
-            metrics = QFontMetrics(self.font())
-            natural_width = metrics.horizontalAdvance(item.text.strip()) + 22
-            card_width = max(116, min(244, natural_width))
-            text_rect = metrics.boundingRect(
-                0,
-                0,
-                card_width - 14,
-                1000,
-                Qt.TextFlag.TextWordWrap,
-                item.text.strip(),
+
+        self._main_font = QFont(self.font())
+        self._caption_font = QFont(self.font())
+        self._caption_font.setPointSize(max(8, self._caption_font.pointSize() - 1))
+
+        if self._has_image:
+            if self._show_image_label:
+                label_metrics = QFontMetrics(self._caption_font)
+                natural_width = label_metrics.horizontalAdvance(self._label_text) + 24
+                card_width = max(120, min(230, natural_width))
+                label_height = self._wrapped_height(
+                    self._label_text,
+                    self._caption_font,
+                    card_width - 14,
+                )
+                self._caption_height = max(label_metrics.height() + 5, label_height + 7)
+                self.setFixedSize(card_width, 12 + 68 + 4 + self._caption_height + 7)
+            else:
+                self._caption_height = 0
+                self.setFixedSize(112, 88)
+            self._image_size = (self.width() - 14, 68 if self._show_image_label else 72)
+        elif item.kind in {"year", "text"}:
+            self._main_font.setBold(True)
+            self._main_font.setPointSize(27 if item.kind == "year" else 15)
+            main_metrics = QFontMetrics(self._main_font)
+            natural_width = main_metrics.horizontalAdvance(self._label_text) + 28
+            card_width = max(128, min(230, natural_width))
+            main_height = self._wrapped_height(
+                self._label_text,
+                self._main_font,
+                card_width - 16,
             )
-            card_height = max(88, min(152, text_rect.height() + 22))
-            self.setFixedSize(card_width, card_height)
+            main_height = max(42 if item.kind == "year" else 48, main_height + 10)
+            self._main_height = main_height
+            self.setFixedSize(card_width, 8 + main_height + 3 + 19 + 7)
+            self._image_size = (card_width - 14, main_height)
+        elif item.kind == "infrastructure":
+            self._main_font.setPointSize(10)
+            self._main_font.setBold(True)
+            label_metrics = QFontMetrics(self._main_font)
+            natural_width = label_metrics.horizontalAdvance(self._label_text) + 28
+            card_width = max(120, min(230, natural_width))
+            label_height = self._wrapped_height(
+                self._label_text,
+                self._main_font,
+                card_width - 16,
+            )
+            self._main_height = max(36, label_height + 18)
+            self.setFixedSize(card_width, self._main_height + 12)
+            self._image_size = (card_width - 14, self._main_height)
         else:
-            self.setFixedSize(80, 80)
+            self._main_font.setPointSize(14)
+            self._main_font.setBold(True)
+            card_width = max(
+                124,
+                min(
+                    210,
+                    QFontMetrics(self._caption_font).horizontalAdvance(self._label_text) + 24,
+                ),
+            )
+            label_height = self._wrapped_height(
+                self._label_text,
+                self._caption_font,
+                card_width - 16,
+            )
+            self._caption_height = max(20, label_height + 6)
+            self.setFixedSize(card_width, 8 + 48 + 3 + self._caption_height + 7)
+            self._image_size = (card_width - 14, 48)
+
         self.setFrameShape(QFrame.Shape.StyledPanel)
         self.setStyleSheet("""
             QFrame#tierItemCard {
@@ -76,43 +130,74 @@ class TierItemCard(QFrame):
         """)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(4, 4, 4, 4)
-        layout.setSpacing(2)
+        layout.setContentsMargins(6, 5, 6, 5)
+        layout.setSpacing(3)
 
         self.image_label = QLabel()
-        self.image_label.setFixedSize(62, 44)
+        self.image_label.setFixedSize(*self._image_size)
         self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.image_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        if self._expanded_label:
-            self.image_label.hide()
-        layout.addWidget(self.image_label, alignment=Qt.AlignmentFlag.AlignCenter)
-
+        self.image_label.setWordWrap(True)
+        self.image_label.setFont(self._main_font)
+        self.image_label.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents,
+            True,
+        )
         self.text_label = QLabel(self._display_text())
         self.text_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.text_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.text_label.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents,
+            True,
+        )
         self.text_label.setWordWrap(True)
+        self.text_label.setFont(self._caption_font)
         self.text_label.setToolTip(self._tooltip())
-        if self._expanded_label:
-            self.text_label.setMaximumHeight(self.height() - 10)
-            self.text_label.setMinimumHeight(self.height() - 18)
+
+        if item.kind == "infrastructure" and not self._has_image:
+            self.image_label.hide()
+            self.text_label.setFont(self._main_font)
+            self.text_label.setMinimumHeight(self._main_height)
+            self.text_label.setMaximumHeight(self._main_height)
             layout.addWidget(self.text_label, 1)
         else:
-            self.text_label.setMaximumHeight(20)
+            layout.addWidget(
+                self.image_label,
+                alignment=Qt.AlignmentFlag.AlignCenter,
+            )
             layout.addWidget(self.text_label)
+            if self._has_image and not self._show_image_label:
+                self.text_label.hide()
 
-        if self.thumbnail_service is not None:
+        if self.thumbnail_service is not None and self._has_image:
             self.thumbnail_service.thumbnail_ready.connect(self._on_thumbnail_ready)
         self._load_preview()
 
-    def _display_text(self) -> str:
+    @staticmethod
+    def _wrapped_height(text: str, font: QFont, width: int) -> int:
+        metrics = QFontMetrics(font)
+        rect = metrics.boundingRect(
+            0,
+            0,
+            max(40, width),
+            100000,
+            Qt.TextFlag.TextWordWrap,
+            text or " ",
+        )
+        return max(metrics.height(), rect.height())
+
+    def _full_label_text(self) -> str:
         text = self.item.text.strip()
         if text:
-            if self.item.kind == "infrastructure":
-                return text
-            return text if len(text) <= 24 else text[:21] + "…"
+            return text
         if self.item.image_path:
-            return self.item.image_path.replace("\\", "/").rsplit("/", 1)[-1][:18]
+            return self.item.image_path.replace("\\", "/").rsplit("/", 1)[-1]
         return self.item.kind.title()
+
+    def _display_text(self) -> str:
+        if self.item.kind == "year":
+            return "AÑO"
+        if self.item.kind == "text":
+            return "TEXTO"
+        return self._label_text
 
     def _tooltip(self) -> str:
         details = [self.item.kind, self.item.text]
@@ -123,21 +208,20 @@ class TierItemCard(QFrame):
         return "\n".join(part for part in details if part)
 
     def _load_preview(self) -> None:
-        # Image decoding is delegated to the asynchronous thumbnail service.
-        if self.item.image_path:
+        if self._has_image:
             self.image_label.setText("Imagen")
             if self.thumbnail_service is not None:
                 self.thumbnail_service.request(self.item.image_path)
-        elif self.item.kind == "year":
-            self.image_label.setText("AÑO")
+        elif self.item.kind in {"year", "text"}:
+            self.image_label.setText(self._label_text)
         elif self.item.kind == "character":
             self.image_label.setText("PERSONAJE")
         elif self.item.kind == "infrastructure":
-            self.image_label.setText("INFRA")
+            return
         elif self.item.kind == "url":
             self.image_label.setText("URL")
         else:
-            self.image_label.setText("TEXTO")
+            self.image_label.setText("ELEMENTO")
 
     def _on_thumbnail_ready(self, path: str, image: QImage) -> None:
         if str(path) == self.item.image_path and not image.isNull():

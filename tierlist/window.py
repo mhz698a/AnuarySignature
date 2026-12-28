@@ -52,6 +52,7 @@ class TierListWindow(QMainWindow):
         self._character_scan_task = None
         self._character_scan_project_id = ""
         self._character_scan_icon_field = ""
+        self._show_image_labels = True
 
         self.setWindowTitle("Tierlist — AnuarySignature")
         self.setMinimumSize(980, 680)
@@ -111,6 +112,7 @@ class TierListWindow(QMainWindow):
             ("Guardar como", self.save_project_as),
             ("Añadir nivel", lambda: self._add_row_at(None)),
             ("Añadir texto", self.add_text_items),
+            ("Vaciar banco", self.clear_bank),
             ("Años", self.add_years),
             ("Iconos primarios", lambda: self.add_characters("icon_path")),
             ("Iconos secundarios", lambda: self.add_characters("icon_snd_path")),
@@ -215,6 +217,54 @@ class TierListWindow(QMainWindow):
         bank_toggle = self.bank_dock.toggleViewAction()
         bank_toggle.setText("Banco")
         toolbar.addAction(bank_toggle)
+
+        self.image_labels_checkbox = QCheckBox("Etiquetas de imágenes")
+        self.image_labels_checkbox.setToolTip(
+            "Mostrar u ocultar los nombres debajo de los iconos e imágenes."
+        )
+        self.image_labels_checkbox.setChecked(self._show_image_labels)
+        self.image_labels_checkbox.toggled.connect(
+            self._set_image_labels_visible
+        )
+        toolbar.addWidget(self.image_labels_checkbox)
+
+    def _set_image_labels_visible(self, visible: bool) -> None:
+        visible = bool(visible)
+        if visible == self._show_image_labels:
+            return
+        self._show_image_labels = visible
+        self._render_project()
+
+    def clear_bank(self) -> bool:
+        """Remove every item, including items already placed in tier rows."""
+        item_count = len(self.project.items)
+        if item_count == 0:
+            self.statusBar().showMessage("No hay elementos que vaciar.", 3000)
+            return False
+
+        answer = QMessageBox.question(
+            self,
+            "Vaciar banco de elementos",
+            (
+                f"Se eliminarán {item_count} elementos de todo el proyecto, "
+                "incluidos los que estén colocados en los niveles. "
+                "Los niveles y sus nombres se conservarán. "
+                "Esta acción no se puede deshacer. ¿Continuar?"
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+
+        removed = self.project.clear_items()
+        self._render_project()
+        self._mark_dirty()
+        self.statusBar().showMessage(
+            f"{removed} elementos eliminados del banco y de los niveles.",
+            5000,
+        )
+        return True
 
     def _metadata_changed(self) -> None:
         if self._building_ui:
@@ -358,6 +408,7 @@ class TierListWindow(QMainWindow):
                 TierItemCard(
                     self.project.items[item_id],
                     thumbnail_service=self._thumbnail_service,
+                    show_image_label=self._show_image_labels,
                 )
                 for item_id in row.item_ids
             ]
@@ -385,6 +436,7 @@ class TierListWindow(QMainWindow):
             TierItemCard(
                 self.project.items[item_id],
                 thumbnail_service=self._thumbnail_service,
+                show_image_label=self._show_image_labels,
             )
             for item_id in self.project.bank_item_ids
         ]

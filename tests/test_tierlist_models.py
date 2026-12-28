@@ -114,3 +114,24 @@ def test_add_item_without_a_location_does_not_mutate_project():
 
     assert item.id not in project.items
     project.validate()
+
+
+
+def test_clear_items_removes_bank_and_tier_items_but_preserves_rows():
+    project = TierListProject.create_default()
+    project.add_item(TierItem(kind="text", text="bank"))
+    project.add_item(
+        TierItem(kind="year", text="2027"),
+        to_bank=False,
+        row_id=project.rows[0].id,
+    )
+    rows_before = [(row.id, row.title, row.color) for row in project.rows]
+
+    removed = project.clear_items()
+
+    assert removed == 2
+    assert project.items == {}
+    assert project.bank_item_ids == []
+    assert all(not row.item_ids for row in project.rows)
+    assert [(row.id, row.title, row.color) for row in project.rows] == rows_before
+    project.validate()

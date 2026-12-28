@@ -303,6 +303,16 @@ class TierListProject:
                 break
         return item
 
+    def clear_items(self) -> int:
+        """Delete every item from the project while preserving its tier rows."""
+        removed_count = len(self.items)
+        self.items.clear()
+        self.bank_item_ids.clear()
+        for row in self.rows:
+            row.item_ids.clear()
+        self.validate()
+        return removed_count
+
     def to_dict(self) -> dict[str, Any]:
         self.validate()
         return {
