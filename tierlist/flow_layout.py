@@ -85,7 +85,7 @@ class FlowLayout(QLayout):
 
         for item in self._items:
             widget = item.widget()
-            if widget is not None and not widget.isVisible() and widget.parentWidget() is not None:
+            if widget is not None and widget.isHidden() and widget.parentWidget() is not None:
                 continue
 
             hint = item.sizeHint()
