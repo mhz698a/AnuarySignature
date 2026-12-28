@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QPixmap
+from PyQt6.QtGui import QColor, QPixmap, QImage
 from PyQt6.QtWidgets import (
     QColorDialog,
     QFrame,
@@ -52,14 +52,14 @@ class TierItemCard(QFrame):
         layout.setSpacing(2)
 
         self.image_label = QLabel()
-        self.image_label.setFixedSize(64, 58)
+        self.image_label.setFixedSize(62, 50)
         self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.image_label, alignment=Qt.AlignmentFlag.AlignCenter)
 
         self.text_label = QLabel(self._display_text())
         self.text_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.text_label.setWordWrap(True)
-        self.text_label.setMaximumHeight(22)
+        self.text_label.setMaximumHeight(20)
         self.text_label.setToolTip(self._tooltip())
         layout.addWidget(self.text_label)
 
@@ -82,17 +82,8 @@ class TierItemCard(QFrame):
         return "\n".join(part for part in details if part)
 
     def _load_preview(self) -> None:
+        # Image decoding is delegated to the asynchronous thumbnail service.
         if self.item.image_path:
-            pixmap = QPixmap(self.item.image_path)
-            if not pixmap.isNull():
-                self.image_label.setPixmap(
-                    pixmap.scaled(
-                        self.image_label.size(),
-                        Qt.AspectRatioMode.KeepAspectRatio,
-                        Qt.TransformationMode.SmoothTransformation,
-                    )
-                )
-                return
             self.image_label.setText("Imagen")
         elif self.item.kind == "year":
             self.image_label.setText("AÑO")
@@ -104,6 +95,20 @@ class TierItemCard(QFrame):
             self.image_label.setText("URL")
         else:
             self.image_label.setText("TEXTO")
+
+    def set_thumbnail(self, image: QImage) -> None:
+        """Apply an already-decoded image on the Qt GUI thread."""
+        if image.isNull():
+            return
+        pixmap = QPixmap.fromImage(image)
+        self.image_label.setText("")
+        self.image_label.setPixmap(
+            pixmap.scaled(
+                self.image_label.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
 
 
 class TierDropArea(QFrame):
