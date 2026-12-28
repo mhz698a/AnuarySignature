@@ -198,7 +198,6 @@ class TierDropArea(QFrame):
             horizontal_spacing=8,
             vertical_spacing=8,
         )
-        self.setLayout(self.flow_layout)
         self.setSizePolicy(
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Preferred,
