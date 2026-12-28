@@ -33,6 +33,7 @@ from .project_store import TierListProjectStore
 from .widgets import TierDropArea, TierItemCard, TierRowWidget
 from .thumbnail_cache import ThumbnailService
 from .image_import import ImageImportTask
+from .character_import import CharacterResourceScanTask
 
 
 class TierListWindow(QMainWindow):
@@ -47,6 +48,7 @@ class TierListWindow(QMainWindow):
         self._building_ui = False
         self._thumbnail_service = ThumbnailService(self)
         self._pending_asset_imports = {}
+        self._character_scan_task = None
 
         self.setWindowTitle("Tierlist — AnuarySignature")
         self.setMinimumSize(980, 680)
@@ -748,69 +750,95 @@ class TierListWindow(QMainWindow):
         )
 
     def add_characters(self) -> None:
+        """Load every character folder asynchronously, independent of the six-icon UI cache."""
         manager = self.character_manager
         if manager is None:
             return
+        if self._character_scan_task is not None:
+            self.statusBar().showMessage(
+                "Ya hay una lectura de personajes en curso.", 3500
+            )
+            return
+
         icon_field = getattr(manager, "display_icon_field", "icon_path")
-        added = 0
+        task = CharacterResourceScanTask(
+            str(manager.base_path),
+            icon_field,
+        )
+        task.signals.completed.connect(self._on_characters_scanned)
+        self._character_scan_task = task
+        QThreadPool.globalInstance().start(task)
+        self.statusBar().showMessage(
+            f"Leyendo todas las credenciales de personajes ({icon_field})…",
+            5000,
+        )
+
+    def _on_characters_scanned(
+        self,
+        characters: list[dict],
+        error: str,
+    ) -> None:
+        self._character_scan_task = None
+        if error:
+            QMessageBox.warning(
+                self,
+                "Importar personajes",
+                f"No se pudieron leer las credenciales:\n{error}",
+            )
+            return
+
+        icon_field = (
+            characters[0].get("icon_field", "icon_path")
+            if characters
+            else getattr(self.character_manager, "display_icon_field", "icon_path")
+        )
         existing = {
             item.source_id
             for item in self.project.items.values()
-            if item.source == "character_manager"
+            if item.source == "character_scan"
         }
-        for year_text, characters in sorted(
-            manager._cache.items(),
-            key=lambda pair: str(pair[0]),
-        ):
-            for character in characters:
-                year = int(character.get("year") or year_text)
-                name = str(character.get("name", "")).strip()
-                alterego = str(character.get("alterego", "")).strip()
-                source_id = (
-                    f"character:{year}:{alterego}:{name}:{icon_field}"
-                )
-                if source_id in existing:
-                    continue
+        added = 0
+        for character in characters:
+            year = int(character.get("year", 0))
+            name = str(character.get("name", "")).strip()
+            alterego = str(character.get("alterego", "")).strip()
+            folder_name = str(character.get("folder_name", ""))
+            source_id = f"character:{year}:{folder_name}:{icon_field}"
+            if source_id in existing:
+                continue
 
-                credential_path = Path(
-                    str(character.get("character_json_path", ""))
-                ).expanduser()
-                raw_icon = str(character.get(icon_field, "") or "").strip()
-                image_path = ""
-                if raw_icon and credential_path.is_file():
-                    candidate = Path(raw_icon).expanduser()
-                    if not candidate.is_absolute():
-                        candidate = credential_path.parent / candidate
-                    if candidate.is_file():
-                        image_path = str(candidate.resolve())
-
-                label = " — ".join(
-                    part for part in (alterego, name) if part
-                ) or f"Personaje {year}"
-                self.project.add_item(
-                    TierItem(
-                        kind="character",
-                        text=label,
-                        image_path=image_path,
-                        source="character_manager",
-                        source_id=source_id,
-                        metadata={
-                            "year": year,
-                            "name": name,
-                            "alterego": alterego,
-                            "credential_path": str(credential_path),
-                            "icon_field": icon_field,
-                        },
-                    )
+            label = " — ".join(
+                part for part in (alterego, name) if part
+            ) or f"Personaje {year}"
+            self.project.add_item(
+                TierItem(
+                    kind="character",
+                    text=label,
+                    image_path=str(character.get("image_path", "")),
+                    source="character_scan",
+                    source_id=source_id,
+                    metadata={
+                        "year": year,
+                        "position": int(character.get("position", 0)),
+                        "name": name,
+                        "alterego": alterego,
+                        "folder_name": folder_name,
+                        "credential_path": str(
+                            character.get("character_json_path", "")
+                        ),
+                        "icon_field": icon_field,
+                    },
                 )
-                existing.add(source_id)
-                added += 1
+            )
+            existing.add(source_id)
+            added += 1
 
         if added:
             self._render_project()
             self._mark_dirty()
         self.statusBar().showMessage(
-            f"{added} personajes añadidos desde {icon_field}", 4000
+            f"{added} personajes añadidos desde todas las carpetas ({icon_field}).",
+            6000,
         )
 
     def export_png(self) -> None:
