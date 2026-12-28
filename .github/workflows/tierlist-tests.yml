@@ -21,6 +21,10 @@ on:
       - ".github/workflows/tierlist-tests.yml"
   workflow_dispatch:
 
+concurrency:
+  group: tierlist-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   tierlist:
     runs-on: windows-latest
