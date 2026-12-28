@@ -64,10 +64,12 @@ class TierItemCard(QFrame):
         self.image_label = QLabel()
         self.image_label.setFixedSize(62, 44)
         self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.image_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         layout.addWidget(self.image_label, alignment=Qt.AlignmentFlag.AlignCenter)
 
         self.text_label = QLabel(self._display_text())
         self.text_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.text_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.text_label.setWordWrap(True)
         self.text_label.setMaximumHeight(20)
         self.text_label.setToolTip(self._tooltip())
@@ -310,7 +312,30 @@ class TierDropArea(QFrame):
             event.ignore()
             return
 
-        insertion_index = self._insertion_index(event.position().toPoint())
+        insertion_index = None
+        if self._placeholder is not None:
+            placeholder_index = next(
+                (
+                    index
+                    for index in range(self.flow_layout.count())
+                    if self.flow_layout.itemAt(index).widget()
+                    is self._placeholder
+                ),
+                None,
+            )
+            if placeholder_index is not None:
+                insertion_index = sum(
+                    1
+                    for index in range(placeholder_index)
+                    if isinstance(
+                        self.flow_layout.itemAt(index).widget(),
+                        TierItemCard,
+                    )
+                )
+        if insertion_index is None:
+            insertion_index = self._insertion_index(
+                event.position().toPoint()
+            )
         target_id = self.target_row_id or ""
         self._remove_placeholder()
         self.item_dropped.emit(item_id, target_id, insertion_index)
