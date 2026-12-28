@@ -53,6 +53,7 @@ def test_clearing_or_removing_row_returns_items_to_bank():
 def test_project_round_trip_preserves_rows_and_item_metadata(tmp_path):
     project = TierListProject.create_default()
     row = project.rows[2]
+    row.image_path = "assets/tier-header.png"
     item = TierItem(
         kind="character",
         text="Character",
@@ -84,3 +85,32 @@ def test_invalid_project_json_is_not_accepted(tmp_path):
 
     with pytest.raises(ValueError, match="no compatible"):
         TierListProjectStore.load(path)
+
+
+
+def test_tier_header_image_is_persisted(tmp_path):
+    project = TierListProject.create_default()
+    project.rows[0].image_path = "assets/s-header.png"
+
+    path = TierListProjectStore.save(project, tmp_path / "tierlist.json")
+    loaded = TierListProjectStore.load(path)
+
+    assert loaded.rows[0].image_path == "assets/s-header.png"
+
+
+def test_invalid_tier_color_is_rejected():
+    from tierlist.models import TierRow
+
+    with pytest.raises(ValueError, match="formato hexadecimal"):
+        TierRow(title="Invalid", color="red")
+
+
+def test_add_item_without_a_location_does_not_mutate_project():
+    project = TierListProject.create_default()
+    item = TierItem(text="not placed")
+
+    with pytest.raises(ValueError, match="nivel de destino"):
+        project.add_item(item, to_bank=False)
+
+    assert item.id not in project.items
+    project.validate()
