@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from uuid import uuid4
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QThreadPool
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QDialog,
@@ -29,6 +30,8 @@ from PyQt6.QtWidgets import (
 from .models import TierItem, TierListProject
 from .project_store import TierListProjectStore
 from .widgets import TierDropArea, TierItemCard, TierRowWidget
+from .thumbnail_cache import ThumbnailService
+from .image_import import ImageImportTask
 
 
 class TierListWindow(QMainWindow):
@@ -41,6 +44,8 @@ class TierListWindow(QMainWindow):
         self.current_path: Path | None = None
         self.dirty = False
         self._building_ui = False
+        self._thumbnail_service = ThumbnailService(self)
+        self._pending_asset_imports = {}
 
         self.setWindowTitle("Tierlist — AnuarySignature")
         self.setMinimumSize(980, 680)
@@ -300,7 +305,10 @@ class TierListWindow(QMainWindow):
         self._clear_layout(self.tiers_layout)
         for index, row in enumerate(self.project.rows):
             cards = [
-                TierItemCard(self.project.items[item_id])
+                TierItemCard(
+                    self.project.items[item_id],
+                    thumbnail_service=self._thumbnail_service,
+                )
                 for item_id in row.item_ids
             ]
             widget = TierRowWidget(
@@ -308,10 +316,12 @@ class TierListWindow(QMainWindow):
                 cards,
                 can_move_up=index > 0,
                 can_move_down=index < len(self.project.rows) - 1,
+                thumbnail_service=self._thumbnail_service,
                 parent=self.tiers_container,
             )
             widget.rename_requested.connect(self._rename_row)
             widget.color_requested.connect(self._choose_row_color)
+            widget.image_requested.connect(self._choose_row_image)
             widget.move_requested.connect(self._move_row)
             widget.add_requested.connect(self._add_row_relative)
             widget.clear_requested.connect(self._clear_row)
@@ -476,44 +486,133 @@ class TierListWindow(QMainWindow):
         self._render_project()
         self._mark_dirty()
 
+    def _start_asset_import(
+        self,
+        source: str,
+        source_kind: str,
+        target_kind: str,
+        target_id: str = "",
+        display_name: str = "",
+    ) -> None:
+        task_id = uuid4().hex
+        destination = TierListProjectStore.assets_directory(self.project.id)
+        task = ImageImportTask(
+            task_id,
+            source,
+            str(destination),
+            source_kind,
+        )
+        task.signals.completed.connect(self._on_asset_imported)
+        self._pending_asset_imports[task_id] = (
+            task,
+            target_kind,
+            target_id,
+            display_name,
+        )
+        QThreadPool.globalInstance().start(task)
+        self.statusBar().showMessage(
+            "Importando imagen en segundo plano…", 4000
+        )
+
+    def _on_asset_imported(
+        self,
+        task_id: str,
+        image_path: str,
+        source: str,
+        error: str,
+    ) -> None:
+        pending = self._pending_asset_imports.pop(task_id, None)
+        if pending is None:
+            return
+        _task, target_kind, target_id, display_name = pending
+
+        if error:
+            QMessageBox.warning(
+                self,
+                "Importación de imagen",
+                f"No se pudo importar la imagen:\n{error}",
+            )
+            return
+
+        if target_kind == "row":
+            try:
+                self.project.get_row(target_id).image_path = image_path
+            except KeyError:
+                return
+        else:
+            name = display_name or Path(source).stem or "Imagen"
+            self.project.add_item(
+                TierItem(
+                    kind="image",
+                    text=name,
+                    image_path=image_path,
+                    source=source if target_kind == "url" else "external",
+                    metadata={"source_url": source} if target_kind == "url" else {},
+                )
+            )
+
+        self._render_project()
+        self._mark_dirty()
+        self.statusBar().showMessage(
+            "Imagen importada y guardada en los recursos locales de Tierlist.",
+            5000,
+        )
+
     def import_images(self) -> None:
         filenames, _ = QFileDialog.getOpenFileNames(
             self,
             "Importar imágenes al banco",
             str(Path.home()),
-            "Imágenes (*.png *.jpg *.jpeg *.webp *.bmp *.gif);;Todos los archivos (*)",
+            "Imágenes (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff);;"
+            "Todos los archivos (*)",
         )
         if not filenames:
             return
         for filename in filenames:
             path = Path(filename).expanduser()
-            self.project.add_item(
-                TierItem(
-                    kind="image",
-                    text=path.stem,
-                    image_path=str(path.resolve()),
-                    source="external",
-                )
+            self._start_asset_import(
+                str(path),
+                "external",
+                "bank",
+                display_name=path.stem,
             )
-        self._render_project()
-        self._mark_dirty()
-        self.statusBar().showMessage(
-            f"{len(filenames)} imágenes añadidas al banco", 4000
+
+    def _choose_row_image(self, row_id: str) -> None:
+        row = self.project.get_row(row_id)
+        start = (
+            str(Path(row.image_path).parent)
+            if row.image_path and Path(row.image_path).exists()
+            else str(Path.home())
+        )
+        filename, _ = QFileDialog.getOpenFileName(
+            self,
+            "Asignar imagen a la cabecera",
+            start,
+            "Imágenes (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff)",
+        )
+        if not filename:
+            return
+        self._start_asset_import(
+            filename,
+            "external",
+            "row",
+            target_id=row_id,
+            display_name=Path(filename).stem,
         )
 
     def add_image_from_url(self) -> None:
         url, accepted = QInputDialog.getText(
             self,
             "Añadir imagen desde URL",
-            "URL de la imagen:",
+            "URL HTTP o HTTPS de la imagen:",
         )
         if not accepted or not url.strip():
             return
-        QMessageBox.information(
-            self,
-            "Imagen desde URL",
-            "La descarga de imágenes desde URL se incorporará en la etapa de "
-            "importación de recursos. La URL todavía no se ha añadido al proyecto.",
+        self._start_asset_import(
+            url.strip(),
+            "url",
+            "url",
+            display_name=Path(url.strip().split("?", 1)[0]).stem,
         )
 
     def add_years(self) -> None:
