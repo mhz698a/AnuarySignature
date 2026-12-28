@@ -1,0 +1,691 @@
+"""Integrated Tierlist editor window."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QColor
+from PyQt6.QtWidgets import (
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QTextEdit,
+    QToolBar,
+    QVBoxLayout,
+    QWidget,
+    QColorDialog,
+)
+
+from .models import TierItem, TierListProject
+from .project_store import TierListProjectStore
+from .widgets import TierItemCard, TierRowWidget
+
+
+class TierListWindow(QMainWindow):
+    """A reusable, non-modal Tierlist tool hosted by AnuarySignature."""
+
+    def __init__(self, character_manager=None, parent=None):
+        super().__init__(parent, Qt.WindowType.Window)
+        self.character_manager = character_manager
+        self.project = TierListProject.create_default()
+        self.current_path: Path | None = None
+        self.dirty = False
+        self._building_ui = False
+
+        self.setWindowTitle("Tierlist — AnuarySignature")
+        self.setMinimumSize(980, 680)
+        self.resize(1180, 820)
+        self.setStyleSheet("""
+            QMainWindow, QWidget#tierlistCentral {
+                background: #1e1e1e;
+                color: #eeeeee;
+            }
+            QLabel { color: #eeeeee; }
+            QLineEdit, QTextEdit {
+                color: #eeeeee;
+                background: #252525;
+                border: 1px solid #484848;
+                border-radius: 4px;
+                padding: 5px;
+                selection-background-color: #385d7a;
+            }
+            QPushButton {
+                color: #eeeeee;
+                background: #303030;
+                border: 1px solid #555555;
+                border-radius: 4px;
+                padding: 5px 9px;
+            }
+            QPushButton:hover {
+                background: #414141;
+                border-color: #85c1e9;
+            }
+            QPushButton:pressed { background: #252525; }
+            QScrollArea {
+                background: #171717;
+                border: 1px solid #3d3d3d;
+            }
+        """)
+
+        self._build_ui()
+        self._render_project()
+        self.statusBar().showMessage("Tierlist lista", 3000)
+
+    def _build_ui(self) -> None:
+        central = QWidget()
+        central.setObjectName("tierlistCentral")
+        root = QVBoxLayout(central)
+        root.setContentsMargins(10, 10, 10, 10)
+        root.setSpacing(8)
+
+        toolbar = QToolBar("Tierlist")
+        toolbar.setMovable(False)
+        toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.addToolBar(toolbar)
+
+        actions = [
+            ("Nuevo", self.new_project),
+            ("Abrir", self.open_project),
+            ("Guardar", self.save_project),
+            ("Guardar como", self.save_project_as),
+            ("Añadir nivel", lambda: self._add_row_at(None)),
+            ("Añadir texto", self.add_text_items),
+            ("Años", self.add_years),
+            ("Personajes", self.add_characters),
+            ("Infraestructura", self.add_infrastructure_resources),
+            ("Importar imágenes", self.import_images),
+            ("Imagen desde URL", self.add_image_from_url),
+            ("Exportar PNG", self.export_png),
+        ]
+        for label, callback in actions:
+            action = toolbar.addAction(label)
+            action.triggered.connect(lambda _checked=False, cb=callback: cb())
+
+        title_row = QHBoxLayout()
+        title_row.addWidget(QLabel("Título"))
+        self.title_edit = QLineEdit(self.project.title)
+        self.title_edit.setPlaceholderText("Título de la Tierlist")
+        self.title_edit.textChanged.connect(self._metadata_changed)
+        title_row.addWidget(self.title_edit, 1)
+        root.addLayout(title_row)
+
+        root.addWidget(QLabel("Descripción"))
+        self.description_edit = QTextEdit()
+        self.description_edit.setPlaceholderText("Descripción opcional")
+        self.description_edit.setMaximumHeight(66)
+        self.description_edit.textChanged.connect(self._metadata_changed)
+        root.addWidget(self.description_edit)
+
+        root.addWidget(QLabel("Niveles"))
+        self.tiers_scroll = QScrollArea()
+        self.tiers_scroll.setWidgetResizable(True)
+        self.tiers_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.tiers_container = QWidget()
+        self.tiers_layout = QVBoxLayout(self.tiers_container)
+        self.tiers_layout.setContentsMargins(7, 7, 7, 7)
+        self.tiers_layout.setSpacing(7)
+        self.tiers_layout.addStretch(1)
+        self.tiers_scroll.setWidget(self.tiers_container)
+        root.addWidget(self.tiers_scroll, 1)
+
+        bank_heading = QHBoxLayout()
+        bank_heading.addWidget(QLabel("Banco de elementos"))
+        bank_heading.addStretch(1)
+        self.bank_count_label = QLabel("0 elementos")
+        self.bank_count_label.setStyleSheet("color: #aaaaaa;")
+        bank_heading.addWidget(self.bank_count_label)
+        root.addLayout(bank_heading)
+
+        self.bank_scroll = QScrollArea()
+        self.bank_scroll.setWidgetResizable(True)
+        self.bank_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.bank_scroll.setMaximumHeight(205)
+        self.bank_container = QWidget()
+        self.bank_layout = __import__(
+            "tierlist.flow_layout", fromlist=["FlowLayout"]
+        ).FlowLayout(
+            self.bank_container,
+            margin=8,
+            horizontal_spacing=8,
+            vertical_spacing=8,
+        )
+        self.bank_container.setLayout(self.bank_layout)
+        self.bank_scroll.setWidget(self.bank_container)
+        root.addWidget(self.bank_scroll)
+
+        self.setCentralWidget(central)
+
+    def _metadata_changed(self) -> None:
+        if self._building_ui:
+            return
+        self.project.title = self.title_edit.text().strip() or "Tierlist"
+        self.project.description = self.description_edit.toPlainText()
+        self._mark_dirty()
+
+    def _mark_dirty(self) -> None:
+        self.dirty = True
+        name = self.project.title
+        path_label = str(self.current_path) if self.current_path else "sin guardar"
+        self.setWindowTitle(f"* {name} — Tierlist ({path_label})")
+
+    def _mark_saved(self) -> None:
+        self.dirty = False
+        self.setWindowTitle(f"{self.project.title} — Tierlist — AnuarySignature")
+
+    def _confirm_discard_changes(self) -> bool:
+        if not self.dirty:
+            return True
+        answer = QMessageBox.warning(
+            self,
+            "Cambios sin guardar",
+            "El proyecto tiene cambios sin guardar.",
+            QMessageBox.StandardButton.Save
+            | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Save,
+        )
+        if answer == QMessageBox.StandardButton.Save:
+            return self.save_project()
+        return answer == QMessageBox.StandardButton.Discard
+
+    def new_project(self) -> None:
+        if not self._confirm_discard_changes():
+            return
+        self.project = TierListProject.create_default()
+        self.current_path = None
+        self._building_ui = True
+        self.title_edit.setText(self.project.title)
+        self.description_edit.clear()
+        self._building_ui = False
+        self._render_project()
+        self._mark_saved()
+
+    def open_project(self) -> None:
+        if not self._confirm_discard_changes():
+            return
+        start = (
+            str(self.current_path.parent)
+            if self.current_path
+            else str(TierListProjectStore.default_directory())
+        )
+        filename, _ = QFileDialog.getOpenFileName(
+            self,
+            "Abrir proyecto Tierlist",
+            start,
+            "Proyectos Tierlist (*.tierlist.json *.json);;Todos los archivos (*)",
+        )
+        if not filename:
+            return
+        try:
+            project = TierListProjectStore.load(filename)
+        except (OSError, ValueError, json.JSONDecodeError) as error:
+            QMessageBox.critical(
+                self,
+                "Abrir proyecto Tierlist",
+                f"No se pudo abrir el proyecto:\n{error}",
+            )
+            return
+
+        self.project = project
+        self.current_path = Path(filename).expanduser()
+        self._building_ui = True
+        self.title_edit.setText(project.title)
+        self.description_edit.setPlainText(project.description)
+        self._building_ui = False
+        self._render_project()
+        self._mark_saved()
+        self.statusBar().showMessage(
+            f"Proyecto abierto: {self.current_path}", 5000
+        )
+
+    def save_project(self) -> bool:
+        if self.current_path is None:
+            return self.save_project_as()
+        try:
+            self.current_path = TierListProjectStore.save(
+                self.project,
+                self.current_path,
+            )
+        except (OSError, ValueError) as error:
+            QMessageBox.critical(
+                self,
+                "Guardar proyecto Tierlist",
+                f"No se pudo guardar el proyecto:\n{error}",
+            )
+            return False
+        self._mark_saved()
+        self.statusBar().showMessage(
+            f"Proyecto guardado: {self.current_path}", 5000
+        )
+        return True
+
+    def save_project_as(self) -> bool:
+        suggested = TierListProjectStore.default_project_path(
+            self.project.title
+        )
+        filename, _ = QFileDialog.getSaveFileName(
+            self,
+            "Guardar proyecto Tierlist",
+            str(suggested),
+            "Proyectos Tierlist (*.tierlist.json);;JSON (*.json)",
+        )
+        if not filename:
+            return False
+        try:
+            self.current_path = TierListProjectStore.save(
+                self.project,
+                filename,
+            )
+        except (OSError, ValueError) as error:
+            QMessageBox.critical(
+                self,
+                "Guardar proyecto Tierlist",
+                f"No se pudo guardar el proyecto:\n{error}",
+            )
+            return False
+        self._mark_saved()
+        self.statusBar().showMessage(
+            f"Proyecto guardado: {self.current_path}", 5000
+        )
+        return True
+
+    def _render_project(self) -> None:
+        self._clear_layout(self.tiers_layout)
+        for index, row in enumerate(self.project.rows):
+            cards = [
+                TierItemCard(self.project.items[item_id])
+                for item_id in row.item_ids
+            ]
+            widget = TierRowWidget(
+                row,
+                cards,
+                can_move_up=index > 0,
+                can_move_down=index < len(self.project.rows) - 1,
+                parent=self.tiers_container,
+            )
+            widget.rename_requested.connect(self._rename_row)
+            widget.color_requested.connect(self._choose_row_color)
+            widget.move_requested.connect(self._move_row)
+            widget.add_requested.connect(self._add_row_relative)
+            widget.clear_requested.connect(self._clear_row)
+            widget.remove_requested.connect(self._remove_row)
+            self.tiers_layout.addWidget(widget)
+        self.tiers_layout.addStretch(1)
+
+        self._clear_layout(self.bank_layout)
+        for item_id in self.project.bank_item_ids:
+            self.bank_layout.addWidget(
+                TierItemCard(self.project.items[item_id])
+            )
+        self.bank_count_label.setText(
+            f"{len(self.project.bank_item_ids)} elementos"
+        )
+        self.bank_container.adjustSize()
+        self.tiers_container.adjustSize()
+
+    @staticmethod
+    def _clear_layout(layout) -> None:
+        while layout.count():
+            item = layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+
+    def _rename_row(self, row_id: str, title: str) -> None:
+        self.project.get_row(row_id).title = title
+        self._mark_dirty()
+
+    def _choose_row_color(self, row_id: str) -> None:
+        row = self.project.get_row(row_id)
+        selected = QColorDialog.getColor(
+            QColor(row.color),
+            self,
+            "Color del nivel",
+        )
+        if not selected.isValid():
+            return
+        row.color = selected.name()
+        self._render_project()
+        self._mark_dirty()
+
+    def _move_row(self, row_id: str, offset: int) -> None:
+        self.project.move_row(row_id, offset)
+        self._render_project()
+        self._mark_dirty()
+
+    def _add_row_at(self, index: int | None) -> None:
+        title, accepted = QInputDialog.getText(
+            self,
+            "Añadir nivel",
+            "Nombre del nivel:",
+            QLineEdit.EchoMode.Normal,
+            "Nuevo nivel",
+        )
+        if not accepted:
+            return
+        row = self.project.add_row(
+            title=title.strip() or "Nuevo nivel",
+            index=index,
+        )
+        self._render_project()
+        self._mark_dirty()
+        self.statusBar().showMessage(
+            f"Nivel añadido: {row.title}", 3000
+        )
+
+    def _add_row_relative(self, row_id: str, position: str) -> None:
+        row_index = next(
+            index
+            for index, row in enumerate(self.project.rows)
+            if row.id == row_id
+        )
+        self._add_row_at(
+            row_index if position == "above" else row_index + 1
+        )
+
+    def _clear_row(self, row_id: str) -> None:
+        returned = self.project.clear_row(row_id)
+        if not returned:
+            return
+        self._render_project()
+        self._mark_dirty()
+        self.statusBar().showMessage(
+            f"{len(returned)} elementos devueltos al banco", 4000
+        )
+
+    def _remove_row(self, row_id: str) -> None:
+        row = self.project.get_row(row_id)
+        if row.item_ids:
+            answer = QMessageBox.question(
+                self,
+                "Eliminar nivel",
+                "Los elementos de este nivel volverán al banco. "
+                "¿Eliminar el nivel?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        self.project.remove_row(row_id)
+        self._render_project()
+        self._mark_dirty()
+
+    def add_text_items(self) -> None:
+        value, accepted = QInputDialog.getMultiLineText(
+            self,
+            "Añadir elementos de texto",
+            "Escribe los elementos separados por coma:",
+        )
+        if not accepted:
+            return
+        values = [part.strip() for part in value.split(",") if part.strip()]
+        if not values:
+            return
+        for text in values:
+            self.project.add_item(TierItem(kind="text", text=text))
+        self._render_project()
+        self._mark_dirty()
+
+    def import_images(self) -> None:
+        filenames, _ = QFileDialog.getOpenFileNames(
+            self,
+            "Importar imágenes al banco",
+            str(Path.home()),
+            "Imágenes (*.png *.jpg *.jpeg *.webp *.bmp *.gif);;Todos los archivos (*)",
+        )
+        if not filenames:
+            return
+        for filename in filenames:
+            path = Path(filename).expanduser()
+            self.project.add_item(
+                TierItem(
+                    kind="image",
+                    text=path.stem,
+                    image_path=str(path.resolve()),
+                    source="external",
+                )
+            )
+        self._render_project()
+        self._mark_dirty()
+        self.statusBar().showMessage(
+            f"{len(filenames)} imágenes añadidas al banco", 4000
+        )
+
+    def add_image_from_url(self) -> None:
+        url, accepted = QInputDialog.getText(
+            self,
+            "Añadir imagen desde URL",
+            "URL de la imagen:",
+        )
+        if not accepted or not url.strip():
+            return
+        QMessageBox.information(
+            self,
+            "Imagen desde URL",
+            "La descarga de imágenes desde URL se incorporará en la etapa de "
+            "importación de recursos. La URL todavía no se ha añadido al proyecto.",
+        )
+
+    def add_years(self) -> None:
+        manager = self.character_manager
+        if manager is None:
+            return
+        try:
+            with Path(manager.infrastructure_path).open(
+                "r", encoding="utf-8"
+            ) as handle:
+                infrastructure = json.load(handle)
+        except (OSError, ValueError, json.JSONDecodeError) as error:
+            QMessageBox.warning(
+                self,
+                "Recursos de infraestructura",
+                f"No se pudo leer infrastructure.json:\n{error}",
+            )
+            return
+
+        years: set[int] = set()
+        if isinstance(infrastructure, list):
+            for superdomain in infrastructure:
+                for domain in superdomain.get("domains", []):
+                    range_text = str(domain.get("range", ""))
+                    try:
+                        start_year, end_year = (
+                            int(part.strip())
+                            for part in range_text.split("-", 1)
+                        )
+                    except (TypeError, ValueError):
+                        continue
+                    if start_year <= end_year:
+                        years.update(range(start_year, end_year + 1))
+
+        existing = {
+            item.source_id
+            for item in self.project.items.values()
+            if item.source == "infrastructure" and item.kind == "year"
+        }
+        added = 0
+        for year in sorted(years):
+            source_id = f"year:{year}"
+            if source_id in existing:
+                continue
+            self.project.add_item(
+                TierItem(
+                    kind="year",
+                    text=str(year),
+                    source="infrastructure",
+                    source_id=source_id,
+                    metadata={"year": year},
+                )
+            )
+            added += 1
+        if added:
+            self._render_project()
+            self._mark_dirty()
+        self.statusBar().showMessage(
+            f"{added} años añadidos al banco", 4000
+        )
+
+    def add_infrastructure_resources(self) -> None:
+        manager = self.character_manager
+        if manager is None:
+            return
+        try:
+            with Path(manager.infrastructure_path).open(
+                "r", encoding="utf-8"
+            ) as handle:
+                infrastructure = json.load(handle)
+        except (OSError, ValueError, json.JSONDecodeError) as error:
+            QMessageBox.warning(
+                self,
+                "Recursos de infraestructura",
+                f"No se pudo leer infrastructure.json:\n{error}",
+            )
+            return
+
+        existing = {
+            item.source_id
+            for item in self.project.items.values()
+            if item.source == "infrastructure"
+        }
+        added = 0
+        for superdomain in infrastructure if isinstance(infrastructure, list) else []:
+            super_name = str(superdomain.get("superdomain", "")).strip()
+            if super_name:
+                source_id = f"superdomain:{super_name}"
+                if source_id not in existing:
+                    self.project.add_item(
+                        TierItem(
+                            kind="infrastructure",
+                            text=super_name.replace("_", " "),
+                            source="infrastructure",
+                            source_id=source_id,
+                            metadata={"resource_type": "superdomain"},
+                        )
+                    )
+                    existing.add(source_id)
+                    added += 1
+            for domain in superdomain.get("domains", []):
+                domain_name = str(domain.get("domain", "")).strip()
+                if not domain_name:
+                    continue
+                source_id = f"domain:{super_name}:{domain_name}"
+                if source_id in existing:
+                    continue
+                self.project.add_item(
+                    TierItem(
+                        kind="infrastructure",
+                        text=domain_name.replace("_", " "),
+                        source="infrastructure",
+                        source_id=source_id,
+                        metadata={
+                            "resource_type": "domain",
+                            "superdomain": super_name,
+                            "domain": domain_name,
+                            "range": str(domain.get("range", "")),
+                        },
+                    )
+                )
+                existing.add(source_id)
+                added += 1
+
+        if added:
+            self._render_project()
+            self._mark_dirty()
+        self.statusBar().showMessage(
+            f"{added} recursos de infraestructura añadidos", 4000
+        )
+
+    def add_characters(self) -> None:
+        manager = self.character_manager
+        if manager is None:
+            return
+        icon_field = getattr(manager, "display_icon_field", "icon_path")
+        added = 0
+        existing = {
+            item.source_id
+            for item in self.project.items.values()
+            if item.source == "character_manager"
+        }
+        for year_text, characters in sorted(
+            manager._cache.items(),
+            key=lambda pair: str(pair[0]),
+        ):
+            for character in characters:
+                year = int(character.get("year") or year_text)
+                name = str(character.get("name", "")).strip()
+                alterego = str(character.get("alterego", "")).strip()
+                source_id = (
+                    f"character:{year}:{alterego}:{name}:{icon_field}"
+                )
+                if source_id in existing:
+                    continue
+
+                credential_path = Path(
+                    str(character.get("character_json_path", ""))
+                ).expanduser()
+                raw_icon = str(character.get(icon_field, "") or "").strip()
+                image_path = ""
+                if raw_icon and credential_path.is_file():
+                    candidate = Path(raw_icon).expanduser()
+                    if not candidate.is_absolute():
+                        candidate = credential_path.parent / candidate
+                    if candidate.is_file():
+                        image_path = str(candidate.resolve())
+
+                label = " — ".join(
+                    part for part in (alterego, name) if part
+                ) or f"Personaje {year}"
+                self.project.add_item(
+                    TierItem(
+                        kind="character",
+                        text=label,
+                        image_path=image_path,
+                        source="character_manager",
+                        source_id=source_id,
+                        metadata={
+                            "year": year,
+                            "name": name,
+                            "alterego": alterego,
+                            "credential_path": str(credential_path),
+                            "icon_field": icon_field,
+                        },
+                    )
+                )
+                existing.add(source_id)
+                added += 1
+
+        if added:
+            self._render_project()
+            self._mark_dirty()
+        self.statusBar().showMessage(
+            f"{added} personajes añadidos desde {icon_field}", 4000
+        )
+
+    def export_png(self) -> None:
+        QMessageBox.information(
+            self,
+            "Exportar Tierlist",
+            "La exportación limpia a PNG y al portapapeles se incorporará "
+            "en la etapa de exportación.",
+        )
+
+    def closeEvent(self, event) -> None:
+        if self._confirm_discard_changes():
+            event.accept()
+        else:
+            event.ignore()
