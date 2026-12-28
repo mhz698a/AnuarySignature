@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QPoint, QRect, QSize, Qt
-from PyQt6.QtWidgets import QLayout, QLayoutItem, QWidget
+from PyQt6.QtWidgets import QLayout, QLayoutItem, QWidget, QWidgetItem
 
 
 class FlowLayout(QLayout):
@@ -27,6 +27,13 @@ class FlowLayout(QLayout):
 
     def addWidget(self, widget: QWidget) -> None:
         super().addWidget(widget)
+
+    def insertWidget(self, index: int, widget: QWidget) -> None:
+        self.insertItem(index, QWidgetItem(widget))
+
+    def insertItem(self, index: int, item: QLayoutItem) -> None:
+        self._items.insert(max(0, min(int(index), len(self._items))), item)
+        self.invalidate()
 
     def count(self) -> int:
         return len(self._items)
