@@ -80,18 +80,21 @@ class TierRow:
     color: str = "#765A00"
     item_ids: list[str] = field(default_factory=list)
     id: str = field(default_factory=_new_id)
+    image_path: str = ""
 
     def __post_init__(self) -> None:
         self.id = str(self.id or _new_id())
         self.title = str(self.title or "Nuevo nivel")
         self.color = str(self.color or "#765A00")
         self.item_ids = [str(item_id) for item_id in self.item_ids]
+        self.image_path = str(self.image_path or "")
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
             "title": self.title,
             "color": self.color,
+            "image_path": self.image_path,
             "item_ids": list(self.item_ids),
         }
 
@@ -107,6 +110,7 @@ class TierRow:
             title=value.get("title", "Nuevo nivel"),
             color=value.get("color", "#765A00"),
             item_ids=item_ids,
+            image_path=value.get("image_path", ""),
         )
 
 
