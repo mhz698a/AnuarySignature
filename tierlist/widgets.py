@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QPixmap, QImage
+from PyQt6.QtCore import Qt, pyqtSignal, QMimeData
+from PyQt6.QtGui import QColor, QPixmap, QImage, QDrag, QPainter
 from PyQt6.QtWidgets import (
     QColorDialog,
     QFrame,
@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QVBoxLayout,
     QWidget,
+    QSizePolicy,
 )
 
 from .flow_layout import FlowLayout
@@ -27,6 +28,8 @@ class TierItemCard(QFrame):
     def __init__(self, item: TierItem, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.item = item
+        self._drag_start_pos = None
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.setObjectName("tierItemCard")
         self.setFixedSize(88, 88)
         self.setFrameShape(QFrame.Shape.StyledPanel)
@@ -96,6 +99,44 @@ class TierItemCard(QFrame):
         else:
             self.image_label.setText("TEXTO")
 
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_start_pos = event.position().toPoint()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if (
+            self._drag_start_pos is None
+            or not (event.buttons() & Qt.MouseButton.LeftButton)
+        ):
+            super().mouseMoveEvent(event)
+            return
+        current_pos = event.position().toPoint()
+        if (
+            current_pos - self._drag_start_pos
+        ).manhattanLength() < self.startDragDistance():
+            return
+
+        self._drag_start_pos = None
+        drag = QDrag(self)
+        mime = QMimeData()
+        mime.setData(
+            "application/x-anuary-tierlist-item",
+            self.item.id.encode("utf-8"),
+        )
+        drag.setMimeData(mime)
+
+        preview = self.grab()
+        faded = QPixmap(preview.size())
+        faded.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(faded)
+        painter.setOpacity(0.68)
+        painter.drawPixmap(0, 0, preview)
+        painter.end()
+        drag.setPixmap(faded)
+        drag.setHotSpot(faded.rect().center())
+        drag.exec(Qt.DropAction.MoveAction)
+
     def set_thumbnail(self, image: QImage) -> None:
         """Apply an already-decoded image on the Qt GUI thread."""
         if image.isNull():
@@ -112,12 +153,21 @@ class TierItemCard(QFrame):
 
 
 class TierDropArea(QFrame):
-    """Flexible item surface; drag/drop support is added by the interaction layer."""
+    """Flow-layout drop target with a live insertion placeholder."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    item_dropped = pyqtSignal(str, str, int)
+    MIME_TYPE = "application/x-anuary-tierlist-item"
+
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        target_row_id: str | None = None,
+    ) -> None:
         super().__init__(parent)
+        self.target_row_id = target_row_id
+        self._placeholder: QFrame | None = None
         self.setObjectName("tierDropArea")
-        self.setAcceptDrops(False)
+        self.setAcceptDrops(True)
         self.setStyleSheet("""
             QFrame#tierDropArea {
                 background: #202020;
@@ -125,10 +175,20 @@ class TierDropArea(QFrame):
                 border-radius: 3px;
             }
         """)
-        self.flow_layout = FlowLayout(self, margin=7, horizontal_spacing=8, vertical_spacing=8)
+        self.flow_layout = FlowLayout(
+            self,
+            margin=7,
+            horizontal_spacing=8,
+            vertical_spacing=8,
+        )
         self.setLayout(self.flow_layout)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Preferred,
+        )
 
     def set_cards(self, cards: list[TierItemCard]) -> None:
+        self._remove_placeholder()
         while self.flow_layout.count():
             layout_item = self.flow_layout.takeAt(0)
             widget = layout_item.widget()
@@ -137,7 +197,110 @@ class TierDropArea(QFrame):
                 widget.deleteLater()
         for card in cards:
             self.flow_layout.addWidget(card)
+        self.flow_layout.activate()
         self.updateGeometry()
+
+    def _placeholder_widget(self) -> QFrame:
+        placeholder = QFrame()
+        placeholder.setObjectName("tierDropPlaceholder")
+        placeholder.setFixedSize(80, 80)
+        placeholder.setStyleSheet("""
+            QFrame#tierDropPlaceholder {
+                background: rgba(133, 193, 233, 35);
+                border: 2px dashed #85c1e9;
+                border-radius: 5px;
+            }
+        """)
+        return placeholder
+
+    def _remove_placeholder(self) -> None:
+        if self._placeholder is None:
+            return
+        for index in range(self.flow_layout.count()):
+            item = self.flow_layout.itemAt(index)
+            if item is not None and item.widget() is self._placeholder:
+                self.flow_layout.takeAt(index)
+                break
+        placeholder = self._placeholder
+        self._placeholder = None
+        placeholder.hide()
+        placeholder.setParent(None)
+        placeholder.deleteLater()
+        self.flow_layout.activate()
+        self.updateGeometry()
+
+    def _insertion_index(self, position) -> int:
+        self.flow_layout.activate()
+        cards: list[TierItemCard] = []
+        for index in range(self.flow_layout.count()):
+            item = self.flow_layout.itemAt(index)
+            widget = item.widget() if item is not None else None
+            if isinstance(widget, TierItemCard):
+                cards.append(widget)
+
+        for index, card in enumerate(cards):
+            rect = card.geometry()
+            center = rect.center()
+            same_visual_line = abs(position.y() - center.y()) <= rect.height() // 2
+            if position.y() < center.y() or (
+                same_visual_line and position.x() < center.x()
+            ):
+                return index
+        return len(cards)
+
+    def _update_placeholder(self, position) -> None:
+        if self._placeholder is not None:
+            for index in range(self.flow_layout.count()):
+                item = self.flow_layout.itemAt(index)
+                if item is not None and item.widget() is self._placeholder:
+                    self.flow_layout.takeAt(index)
+                    break
+        else:
+            self._placeholder = self._placeholder_widget()
+
+        index = self._insertion_index(position)
+        self.flow_layout.insertWidget(index, self._placeholder)
+        self._placeholder.show()
+        self.flow_layout.activate()
+        self.updateGeometry()
+
+    def dragEnterEvent(self, event) -> None:
+        if event.mimeData().hasFormat(self.MIME_TYPE):
+            event.setDropAction(Qt.DropAction.MoveAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event) -> None:
+        if not event.mimeData().hasFormat(self.MIME_TYPE):
+            event.ignore()
+            return
+        self._update_placeholder(event.position().toPoint())
+        event.setDropAction(Qt.DropAction.MoveAction)
+        event.accept()
+
+    def dragLeaveEvent(self, event) -> None:
+        self._remove_placeholder()
+        event.accept()
+
+    def dropEvent(self, event) -> None:
+        if not event.mimeData().hasFormat(self.MIME_TYPE):
+            event.ignore()
+            return
+        raw_id = bytes(event.mimeData().data(self.MIME_TYPE))
+        try:
+            item_id = raw_id.decode("utf-8")
+        except UnicodeDecodeError:
+            self._remove_placeholder()
+            event.ignore()
+            return
+
+        insertion_index = self._insertion_index(event.position().toPoint())
+        target_id = self.target_row_id or ""
+        self._remove_placeholder()
+        self.item_dropped.emit(item_id, target_id, insertion_index)
+        event.setDropAction(Qt.DropAction.MoveAction)
+        event.accept()
 
 
 class TierRowWidget(QFrame):
@@ -216,7 +379,7 @@ class TierRowWidget(QFrame):
         header_layout.addStretch(1)
         outer.addWidget(self.header)
 
-        self.drop_area = TierDropArea()
+        self.drop_area = TierDropArea(target_row_id=row.id)
         self.drop_area.set_cards(cards)
         outer.addWidget(self.drop_area, 1)
 
