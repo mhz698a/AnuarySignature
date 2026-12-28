@@ -776,6 +776,7 @@ class VasculumApp(QMainWindow):
             character_manager=self.character_manager,
             parent=self,
         )
+        window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         window.destroyed.connect(
             lambda *_: setattr(self, "_tierlist_window", None)
         )
