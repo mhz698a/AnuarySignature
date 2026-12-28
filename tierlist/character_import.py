@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import shutil
 from pathlib import Path
 
 from PyQt6.QtCore import QObject, QRunnable, pyqtSignal
@@ -15,9 +17,19 @@ class CharacterScanSignals(QObject):
 class CharacterResourceScanTask(QRunnable):
     """Enumerate all on-disk character folders and resolve one selected icon field."""
 
-    def __init__(self, base_path: str, icon_field: str) -> None:
+    def __init__(
+        self,
+        base_path: str,
+        icon_field: str,
+        assets_directory: str | None = None,
+    ) -> None:
         super().__init__()
         self.base_path = Path(base_path).expanduser()
+        self.assets_directory = (
+            Path(assets_directory).expanduser()
+            if assets_directory
+            else None
+        )
         self.icon_field = (
             "icon_snd_path" if icon_field == "icon_snd_path" else "icon_path"
         )
@@ -107,7 +119,26 @@ class CharacterResourceScanTask(QRunnable):
                     if not candidate.is_absolute():
                         candidate = character_dir / candidate
                     if candidate.is_file():
-                        image_path = str(candidate.resolve())
+                        source_image = candidate.resolve()
+                        if self.assets_directory is not None:
+                            self.assets_directory.mkdir(
+                                parents=True,
+                                exist_ok=True,
+                            )
+                            stable_key = (
+                                f"{year}:{character_dir.name}:{self.icon_field}"
+                            )
+                            digest = hashlib.sha256(
+                                stable_key.encode("utf-8")
+                            ).hexdigest()[:24]
+                            target_image = (
+                                self.assets_directory
+                                / f"character-{digest}{source_image.suffix.lower()}"
+                            )
+                            shutil.copy2(source_image, target_image)
+                            image_path = str(target_image.resolve())
+                        else:
+                            image_path = str(source_image)
 
                 found.append(
                     {
