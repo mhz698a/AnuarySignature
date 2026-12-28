@@ -606,19 +606,30 @@ class TierListWindow(QMainWindow):
         )
 
     def add_image_from_url(self) -> None:
-        url, accepted = QInputDialog.getText(
+        pasted, accepted = QInputDialog.getMultiLineText(
             self,
-            "Añadir imagen desde URL",
-            "URL HTTP o HTTPS de la imagen:",
+            "Añadir imágenes desde URL",
+            "Pega una URL HTTP o HTTPS por línea.\n"
+            "También puedes separar varias direcciones con comas:",
         )
-        if not accepted or not url.strip():
+        if not accepted or not pasted.strip():
             return
-        self._start_asset_import(
-            url.strip(),
-            "url",
-            "url",
-            display_name=Path(url.strip().split("?", 1)[0]).stem,
-        )
+
+        urls = []
+        for line in pasted.splitlines():
+            urls.extend(
+                part.strip()
+                for part in line.split(",")
+                if part.strip()
+            )
+        for url in urls:
+            display_name = Path(url.split("?", 1)[0].rstrip("/")).stem or "Imagen"
+            self._start_asset_import(
+                url,
+                "url",
+                "url",
+                display_name=display_name,
+            )
 
     def add_years(self) -> None:
         manager = self.character_manager
