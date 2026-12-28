@@ -70,3 +70,21 @@ def test_character_scan_preserves_missing_second_icon_as_empty(tmp_path):
     assert len(results) == 1
     assert results[0]["image_path"] == ""
     assert folder.name in results[0]["folder_name"]
+
+
+def test_character_scan_copies_the_selected_icon_to_project_assets(tmp_path):
+    source_root = tmp_path / "drive"
+    assets_directory = tmp_path / "tierlist-assets"
+    folder = _create_character(source_root, 3)
+
+    task = CharacterResourceScanTask(
+        str(source_root),
+        "icon_path",
+        str(assets_directory),
+    )
+    result = task._scan()[0]
+    copied_icon = __import__("pathlib").Path(result["image_path"])
+
+    assert copied_icon.parent == assets_directory.resolve()
+    assert copied_icon != folder / "primary.png"
+    assert copied_icon.read_bytes() == b"primary"
