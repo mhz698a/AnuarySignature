@@ -775,6 +775,7 @@ class TierListWindow(QMainWindow):
         task = CharacterResourceScanTask(
             str(manager.base_path),
             icon_field,
+            str(TierListProjectStore.assets_directory(self.project.id)),
         )
         task.signals.completed.connect(self._on_characters_scanned)
         self._character_scan_task = task
@@ -804,51 +805,64 @@ class TierListWindow(QMainWindow):
             else getattr(self.character_manager, "display_icon_field", "icon_path")
         )
         existing = {
-            item.source_id
+            item.source_id: item
             for item in self.project.items.values()
             if item.source == "character_scan"
         }
         added = 0
+        updated = 0
         for character in characters:
             year = int(character.get("year", 0))
             name = str(character.get("name", "")).strip()
             alterego = str(character.get("alterego", "")).strip()
             folder_name = str(character.get("folder_name", ""))
             source_id = f"character:{year}:{folder_name}:{icon_field}"
-            if source_id in existing:
-                continue
-
             label = " — ".join(
                 part for part in (alterego, name) if part
             ) or f"Personaje {year}"
+            image_path = str(character.get("image_path", ""))
+            metadata = {
+                "year": year,
+                "position": int(character.get("position", 0)),
+                "name": name,
+                "alterego": alterego,
+                "folder_name": folder_name,
+                "credential_path": str(
+                    character.get("character_json_path", "")
+                ),
+                "icon_field": icon_field,
+            }
+            current_item = existing.get(source_id)
+            if current_item is not None:
+                if (
+                    current_item.image_path != image_path
+                    or current_item.text != label
+                    or current_item.metadata != metadata
+                ):
+                    current_item.image_path = image_path
+                    current_item.text = label
+                    current_item.metadata = metadata
+                    updated += 1
+                continue
+
             self.project.add_item(
                 TierItem(
                     kind="character",
                     text=label,
-                    image_path=str(character.get("image_path", "")),
+                    image_path=image_path,
                     source="character_scan",
                     source_id=source_id,
-                    metadata={
-                        "year": year,
-                        "position": int(character.get("position", 0)),
-                        "name": name,
-                        "alterego": alterego,
-                        "folder_name": folder_name,
-                        "credential_path": str(
-                            character.get("character_json_path", "")
-                        ),
-                        "icon_field": icon_field,
-                    },
+                    metadata=metadata,
                 )
             )
-            existing.add(source_id)
             added += 1
 
-        if added:
+        if added or updated:
             self._render_project()
             self._mark_dirty()
         self.statusBar().showMessage(
-            f"{added} personajes añadidos desde todas las carpetas ({icon_field}).",
+            f"{added} personajes añadidos y {updated} actualizados "
+            f"desde todas las carpetas ({icon_field}).",
             6000,
         )
 
